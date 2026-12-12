@@ -1,5 +1,6 @@
 """24FPSの模擬入力から、描画処理に依存せず期待する平滑化値と状態を求める。"""
 
+from collections import deque
 import csv
 import math
 from numeric import float32
@@ -16,8 +17,7 @@ class Reference:
         self.filtered = {}
         self.monitored = {}
         self.maxima = [None, None, None]
-        self.samples = [0] * settings['median_size']
-        self.sample_index = 0
+        self.samples = deque(maxlen=settings['median_size'])
         self.lux_sample = self.lux_median = 0
         self.last_als = 0
         self.mode = self.previous_mode = 0
@@ -34,9 +34,8 @@ class Reference:
             self.mode = 0
             return
         self.lux_sample = lux
-        self.samples[self.sample_index] = lux
-        self.sample_index = (self.sample_index + 1) % len(self.samples)
-        # 偶数個の上側中央値。起動時の未取得スロットも0として扱う製品仕様。
+        self.samples.append(lux)
+        # 測定済みの直近の照度から上側中央値を求める。
         self.lux_median = sorted(self.samples)[len(self.samples) // 2]
         self.mode = (0 if self.lux_median >= self.settings['lux_day'] else
                      1 if self.lux_median >= self.settings['lux_dusk'] else 2)

@@ -128,8 +128,8 @@ SCENARIOS = {
     },
     "ambient": {
         "title": "照度・昼→夕方→夜→昼と詳細画面", "group": "ambient",
-        "description": "受光100→12→2→100lux。8秒周期・6点中央値による調光、夜間の詳細画面での最大輝度と復帰を確認",
-        "seconds": 136, "snapshots": [0, 16, 24, 48, 64, 88, 96, 98, 104, 120, 136],
+        "description": "受光100→12→2→100lux。初回から昼の輝度、8秒周期・最大6点の中央値による調光、夜間の詳細画面での最大輝度と復帰を確認",
+        "seconds": 136, "snapshots": [0, 8, 16, 24, 48, 64, 88, 96, 98, 104, 120, 136],
     },
     "raw-faults": {
         "title": "生ADCの0・上限・過電圧と復帰", "group": "raw",
@@ -264,7 +264,7 @@ def validate_inputs(metadata):
         if at(14500)['g'] != 0 or at(14500)['raw']['imu'][2] != 3:
             raise RuntimeError('縦軸の加速度だけで水平Gを検出しています')
     if scenario in ("ambient", "racing"):
-        checkpoints = ({0: 60, 16000: 255, 48000: 200, 88000: 60, 96000: 255, 98000: 60, 120000: 255}
+        checkpoints = ({0: 255, 8000: 255, 16000: 255, 40000: 255, 48000: 200, 88000: 60, 96000: 255, 98000: 60, 120000: 255}
                        if scenario == "ambient" else {0: 60, 4200: 255, 184300: 60, 187300: 255, 190000: 255, 192000: 60})
         at = lambda time_ms: frames[frame_at_or_after(time_ms)]
         for time, brightness in checkpoints.items():
