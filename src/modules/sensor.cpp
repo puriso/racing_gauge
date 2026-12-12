@@ -146,6 +146,8 @@ static void updateSampleBuffer(float value, float (&buffer)[N], int& index, bool
 static void acquireOilPressure()
 {
 #if SENSOR_OIL_PRESSURE_PRESENT
+  const bool recovering =
+      oilPressureStatus == SensorStatus::CommunicationError || oilPressureStatus == SensorStatus::InvalidValue;
   int16_t rawAdc = 0;
   bool pressureReadSucceeded = readAdcChannel(ADC_CH_OIL_PRESSURE, rawAdc);
   float voltage = convertAdcToVoltage(rawAdc);
@@ -162,7 +164,15 @@ static void acquireOilPressure()
                             : SensorStatus::Valid;
   }
   float pressureValue = oilPressureStatus == SensorStatus::Valid ? convertVoltageToOilPressure(voltage) : 0.0F;
-  oilPressureSamples[oilPressureIndex] = pressureValue;
+  // 復帰時は故障前の値や異常時の0を混ぜず、最初の正常値から平均を再開する。
+  if (recovering && oilPressureStatus == SensorStatus::Valid)
+  {
+    std::fill_n(oilPressureSamples, PRESSURE_SAMPLE_SIZE, pressureValue);
+  }
+  else
+  {
+    oilPressureSamples[oilPressureIndex] = pressureValue;
+  }
 #else
   oilPressureSamples[oilPressureIndex] = 0.0F;
   oilPressureOverVoltage = false;

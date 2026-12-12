@@ -1,5 +1,6 @@
 #include <Adafruit_I2CDevice.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -140,9 +141,15 @@ static void invalidChannel()
   expect(fake::conversions == 0 && value == 777, "装置へのアクセスや出力変更をしない");
 }
 
+// ADC 551は電圧降下補正後にLOW判定の3barをわずかに上回る。
+constexpr int16_t RECOVERY_ADC = 551;
+constexpr float RECOVERY_BAR = 3.000996F;
+constexpr float PRESSURE_TOLERANCE = 0.0001F;
+
 static void sensorFaultAndRecovery()
 {
   initializeAdc();
+  fake::sample = RECOVERY_ADC;
   acquireSensorData();
   clockMs = 300;
   for (int count = 0; count < 20; ++count) acquireSensorData();
@@ -164,8 +171,58 @@ static void sensorFaultAndRecovery()
   fake::resultFailure = false;
   clockMs = 2500;
   acquireSensorData();
+  expect(std::fabs(calculateAverage(oilPressureSamples) - RECOVERY_BAR) < PRESSURE_TOLERANCE,
+         "通信復帰直後の油圧を異常時の0で薄めない");
   expect(std::fabs(calculateAverage(waterTemperatureSamples) - normalTemp) < 0.001F, "復帰時は正常値から再開する");
   expect(std::fabs(calculateAverage(oilTemperatureSamples) - normalTemp) < 0.001F, "油温も正常値から再開する");
+}
+
+static void pressureSignalRecovery()
+{
+  initializeAdc();
+  constexpr int16_t HIGH_PRESSURE = 1000;
+  constexpr int16_t LOW_PRESSURE = 333;
+  constexpr float LOW_BAR = 1.319114F;
+  constexpr int16_t ZERO_BAR_ADC = 162;
+  constexpr std::array<int16_t, 3> FAULTS = {0, 1632, 1633};
+  for (const int16_t fault : FAULTS)
+  {
+    fake::sample = HIGH_PRESSURE;
+    for (int count = 0; count < PRESSURE_SAMPLE_SIZE; ++count)
+    {
+      acquireOilPressure();
+    }
+    fake::sample = fault;
+    acquireOilPressure();
+    expect(oilPressureStatus == SensorStatus::InvalidValue, "断線・範囲外・過電圧を異常とする");
+    fake::sample = LOW_PRESSURE;
+    acquireOilPressure();
+    expect(oilPressureStatus == SensorStatus::Valid &&
+               std::fabs(calculateAverage(oilPressureSamples) - LOW_BAR) < PRESSURE_TOLERANCE,
+           "復帰後の低油圧を故障前の高い値で隠さない");
+    fake::sample = ZERO_BAR_ADC;
+    acquireOilPressure();
+    const float expected = LOW_BAR * (PRESSURE_SAMPLE_SIZE - 1) / PRESSURE_SAMPLE_SIZE;
+    expect(oilPressureStatus == SensorStatus::Valid &&
+               std::fabs(calculateAverage(oilPressureSamples) - expected) < PRESSURE_TOLERANCE,
+           "正常な0barは移動平均に含める");
+  }
+}
+
+static void pressureAfterTemperatureReadFailure()
+{
+  initializeAdc();
+  acquireOilPressure();
+  fake::resultFailure = true;
+  readTemperatureChannel(ADC_CH_OIL_TEMP, oilTemperatureStatus);
+  expect(oilPressureStatus == SensorStatus::CommunicationError, "温度取得失敗でも油圧を無効化する");
+  fake::resultFailure = false;
+  constexpr uint32_t RETRY_MS = 1000;
+  clockMs += RETRY_MS;
+  fake::sample = RECOVERY_ADC;
+  acquireOilPressure();
+  expect(std::fabs(calculateAverage(oilPressureSamples) - RECOVERY_BAR) < PRESSURE_TOLERANCE,
+         "別チャンネルの通信障害後も油圧を再初期化する");
 }
 
 int main(int argc, char** argv)
@@ -185,6 +242,8 @@ int main(int argc, char** argv)
                             {"clock_wrap", clockWrap},
                             {"signed", signedResult},
                             {"invalid_channel", invalidChannel},
+                            {"pressure_signal_recovery", pressureSignalRecovery},
+                            {"pressure_after_temperature_failure", pressureAfterTemperatureReadFailure},
                             {"sensor_recovery", sensorFaultAndRecovery}};
   if (argc != 2) return 2;
   for (const auto& test : tests)
