@@ -73,12 +73,20 @@ class ReferenceTest(unittest.TestCase):
         self.assertFalse(self.sample(4500)['low'])
 
     def test_upper_median_startup_and_light_changes(self):
-        self.assertEqual(self.sample(0)['brightness_pwm'], 60)
-        self.assertEqual(self.sample(8000)['brightness_pwm'], 60)
+        self.assertEqual(self.sample(0)['brightness_pwm'], 255)
+        self.assertEqual(self.sample(8000)['brightness_pwm'], 255)
         self.assertEqual(self.sample(16000)['brightness_pwm'], 255)
         for time in (24000, 32000, 40000):
             self.assertEqual(self.sample(time, lux=12)['brightness_pwm'], 255)
         self.assertEqual(self.sample(48000, lux=12)['brightness_pwm'], 200)
+
+    def test_startup_uses_only_measured_lux_including_zero(self):
+        # 0luxは有効な測定値。偶数点なら上側の中央値を使い、7回目は最古の値を除く。
+        for index, (lux, median, pwm) in enumerate([
+                (12, 12, 200), (0, 12, 200), (0, 0, 60), (15, 12, 200),
+                (10, 10, 200), (100, 12, 200), (0, 10, 200)]):
+            result = self.sample(index * 8000, lux=lux)
+            self.assertEqual((result['lux_median'], result['brightness_pwm']), (median, pwm))
 
     def test_night_menu_and_racing_restore_brightness(self):
         self.sample(0, lux=2)
@@ -115,14 +123,14 @@ class ReferenceTest(unittest.TestCase):
         self.assertIsNone(initial['pressure_bar'])
         self.assertIsNone(self.reference.warning.start)
         self.assertIsNone(self.reference.g_since)
-        self.assertEqual(self.reference.sample_index, 1)
+        self.assertEqual(len(self.reference.samples), 1)
 
     def test_first_loop_after_setup_starts_from_first_acquired_values(self):
         self.sample(0, setup_error=True, pressure_bar=0)
         first = self.sample(41)
         self.assertEqual(first['pressure_bar'], 5)
         self.assertEqual(first['oil_c'], 100)
-        self.assertEqual(self.reference.sample_index, 1)
+        self.assertEqual(len(self.reference.samples), 1)
 
 
 if __name__ == '__main__':

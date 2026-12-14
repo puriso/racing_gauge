@@ -3,30 +3,34 @@
 #include <M5CoreS3.h>
 
 #include <algorithm>
-#include <cstring>
+#include <array>
 
 #include "display.h"
 
 // ────────────────────── グローバル変数 ──────────────────────
 // 現在の輝度モード
 BrightnessMode currentBrightnessMode = BrightnessMode::Day;
-// ALS サンプルバッファ
-int luxSamples[MEDIAN_BUFFER_SIZE] = {};
-int luxSampleIndex = 0;  // 次に書き込むインデックス
-
 // 直近取得した照度値
 int latestLux = 0;
 // 中央値フィルタ適用後の照度値
 int medianLuxValue = 0;
 
 // ────────────────────── 中央値計算 ──────────────────────
-// サンプル配列から中央値を計算する
-static auto calculateMedian(const int *samples) -> int
+// 起動直後は取得済みの照度だけを使う。実測の0luxも1件として数える。
+static auto updateMedianLux(int lux) -> int
 {
-  int sortedSamples[MEDIAN_BUFFER_SIZE];
-  memcpy(sortedSamples, samples, sizeof(sortedSamples));
-  std::nth_element(sortedSamples, sortedSamples + MEDIAN_BUFFER_SIZE / 2, sortedSamples + MEDIAN_BUFFER_SIZE);
-  return sortedSamples[MEDIAN_BUFFER_SIZE / 2];
+  static std::array<int, MEDIAN_BUFFER_SIZE> samples{};
+  static int nextIndex = 0;
+  static int sampleCount = 0;
+  samples[nextIndex] = lux;
+  nextIndex = (nextIndex + 1) % MEDIAN_BUFFER_SIZE;
+  sampleCount = std::min(sampleCount + 1, MEDIAN_BUFFER_SIZE);
+
+  // リングの順序を保ったまま、偶数個では上側の中央値を選ぶ。
+  auto sorted = samples;
+  const int middle = sampleCount / 2;
+  std::nth_element(sorted.begin(), sorted.begin() + middle, sorted.begin() + sampleCount);
+  return sorted[middle];
 }
 
 // 指定された輝度モードを適用
@@ -52,11 +56,7 @@ void updateBacklightLevel()
 
   int currentLux = CoreS3.Ltr553.getAlsValue();
   latestLux = currentLux;
-  // サンプルをリングバッファへ格納
-  luxSamples[luxSampleIndex] = currentLux;
-  luxSampleIndex = (luxSampleIndex + 1) % MEDIAN_BUFFER_SIZE;
-
-  int medianLux = calculateMedian(luxSamples);
+  int medianLux = updateMedianLux(currentLux);
   medianLuxValue = medianLux;
 
   // デバッグモードでは照度を出力
