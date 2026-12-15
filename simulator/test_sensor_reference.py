@@ -86,6 +86,17 @@ class SensorReferenceTest(unittest.TestCase):
         recovered = self.sensor.step(2300, self.raw)
         self.assertEqual(recovered['status'], [1, 1, 1])
         self.assertLess(recovered['oil_c'], 100)
+        self.assertAlmostEqual(recovered['pressure_bar'], 3.000996, places=5)
+
+    def test_pressure_restarts_after_a_single_invalid_sample(self):
+        self.settle()
+        for start, fault in zip((1100, 1200, 1300), (0, 1632, 1633)):
+            missing = self.sensor.step(start, self.raw | {'adc': [333, 333, fault, 0]})
+            self.assertEqual(missing['status'][2], 3)
+            first = self.sensor.step(start + 20, self.raw | {'adc': [333, 333, 333, 0]})
+            self.assertAlmostEqual(first['pressure_bar'], 1.319114, places=5)
+            second = self.sensor.step(start + 40, self.raw)
+            self.assertAlmostEqual(second['pressure_bar'], (1.319114 * 4 + 3.000996) / 5, places=5)
 
     def test_pressure_zero_voltage_is_invalid_but_half_volt_is_valid(self):
         self.settle()
@@ -93,7 +104,7 @@ class SensorReferenceTest(unittest.TestCase):
         self.assertEqual(missing['status'][2], 3)
         zero = self.sensor.step(1200, self.raw | {'adc': [333, 333, 162, 0]})
         self.assertEqual(zero['status'][2], 1)
-        self.assertEqual(self.sensor.pressure(self.sensor.voltage(162)), 0)
+        self.assertEqual(zero['pressure_bar'], 0)
 
     def test_axis_bias_direction_and_vertical_exclusion(self):
         self.settle()

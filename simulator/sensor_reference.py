@@ -60,7 +60,14 @@ class SensorReference:
                     self.buffers[key] = [0.0 if key == 'pressure_bar' else 200.0] * len(self.buffers[key])
             self.indices['oil_c'] = self.indices['water_c'] = 0
             self.first = {'oil_c': True, 'water_c': True}
-        return self.voltage(value) if value is not None else None
+            return None
+        voltage = self.voltage(value)
+        if channel == self.settings['pressure_channel'] and self.status['pressure_bar'] in (2, 3):
+            # 異常から正常に戻った最初の油圧で、故障前の履歴を置き換える。
+            pressure = self.pressure(voltage)
+            if 0 < voltage < f32(4.9) and pressure < 11:
+                self.buffers['pressure_bar'] = [pressure] * self.settings['pressure_samples']
+        return voltage
 
     def update_imu(self, now, axes):
         if not self.imu_ready:
