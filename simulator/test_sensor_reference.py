@@ -9,8 +9,8 @@ from timing import frame_time_ms
 SETTINGS = dict(adc_full_scale_v=6.144, adc_max=2047, supply_v=5, voltage_drop_v=0.137,
                 thermistor_r25=10000, thermistor_beta=3380, reference_k=298.16, series_resistance=10000,
                 temp_interval_ms=500, pressure_samples=5, oil_samples=2, water_samples=2,
-                oil_channel=0, water_channel=1, pressure_channel=2)
-ENABLED = dict(oil_temp=1, water_temp=1, pressure=1, ambient=1)
+                oil_channel=0, water_channel=1, pressure_channel=2, transmission_channel=3)
+ENABLED = dict(oil_temp=1, water_temp=1, pressure=1, transmission_temp=1, ambient=1)
 
 
 class SensorReferenceTest(unittest.TestCase):
@@ -66,6 +66,23 @@ class SensorReferenceTest(unittest.TestCase):
         final = self.sensor.step(2041, self.raw)
         self.assertAlmostEqual(final['oil_c'], 95.05905, places=4)
 
+    def test_transmission_sampling_is_staggered_and_recovers_independently(self):
+        self.settle()
+        self.raw['adc'][3] = 333
+        self.assertEqual(self.sensor.step(1290, self.raw)['adc_reads'][3], 0)
+        first = self.sensor.step(1291, self.raw)
+        self.assertEqual(first['adc_reads'][3], 2)
+        self.assertAlmostEqual(first['transmission_c'], 65.37805, places=4)
+        self.raw['adc'][3] = 168
+        self.sensor.step(1541, self.raw)
+        self.assertAlmostEqual(self.sensor.step(1791, self.raw)['transmission_c'], (65.37805 + 95.05905) / 2, places=4)
+        self.raw['adc'][3] = 0
+        self.sensor.step(2041, self.raw)
+        self.assertEqual(self.sensor.step(2291, self.raw)['status'], [1, 1, 1, 3])
+        self.raw['adc'][3] = 168
+        self.sensor.step(2541, self.raw)
+        self.assertAlmostEqual(self.sensor.step(2791, self.raw)['transmission_c'], 95.05905, places=4)
+
     def test_temperature_fault_clears_buffers_and_recovery_restarts_averaging(self):
         self.settle()
         self.raw['adc'][0] = 0
@@ -78,13 +95,15 @@ class SensorReferenceTest(unittest.TestCase):
     def test_brief_communication_failure_invalidates_all_channels_immediately(self):
         self.settle()
         failed = self.sensor.step(1100, self.raw | {'adc_fault': 1})
-        self.assertEqual(failed['status'], [2, 2, 2])
+        self.assertEqual(failed['status'], [2, 2, 2, 2])
         self.assertEqual((failed['oil_c'], failed['water_c'], failed['pressure_bar']), (200, 200, 0))
         self.assertEqual(failed['adc_reads'][:2], [2, 2])
         waiting = self.sensor.step(1300, self.raw)
-        self.assertEqual(waiting['status'], [2, 2, 2])
+        self.assertEqual(waiting['status'], [2, 2, 2, 2])
         recovered = self.sensor.step(2300, self.raw)
-        self.assertEqual(recovered['status'], [1, 1, 1])
+        self.assertEqual(recovered['status'], [1, 1, 1, 2])
+        self.raw['adc'][3] = 333
+        self.assertEqual(self.sensor.step(2550, self.raw)['status'], [1, 1, 1, 1])
         self.assertLess(recovered['oil_c'], 100)
         self.assertAlmostEqual(recovered['pressure_bar'], 3.000996, places=5)
 

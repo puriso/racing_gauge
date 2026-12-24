@@ -13,11 +13,13 @@
 // FPS表示を行うかどうか
 #define FPS_DISPLAY_ENABLED 0
 
-// ── センサー接続可否（0 にするとその項目は常に 0 表示） ──
+// ── センサー接続可否（0 にすると未接続扱い） ──
 #define SENSOR_OIL_PRESSURE_PRESENT 1
 #define SENSOR_WATER_TEMP_PRESENT 1
 // 油温センサーを使用するかどうか
 #define SENSOR_OIL_TEMP_PRESENT 1
+// A3 にエンジン油温と同じ分圧回路を接続する。未配線時は 0 にする。
+#define SENSOR_TRANSMISSION_TEMP_PRESENT 1
 // 照度センサーを使用する場合は 1
 #define SENSOR_AMBIENT_LIGHT_PRESENT 1
 
@@ -53,10 +55,16 @@ constexpr float OIL_PRESSURE_DISCONNECT_THRESHOLD = 0.25f;
 // レスポンス向上のため平滑化係数を大きめに
 constexpr float OIL_PRESSURE_SMOOTHING_ALPHA = 0.3f;
 
-// ── 水温メーター設定 ──
-// 水温メーター下限と上限を80℃〜120℃に設定
-constexpr float WATER_TEMP_METER_MIN = 85.0f;
-constexpr float WATER_TEMP_METER_MAX = 115.0f;
+// ── 温度バーの共通目盛と赤表示の開始温度 [℃] ──
+constexpr int TEMP_BAR_MIN = 80;
+constexpr int TEMP_BAR_MAX = 130;
+constexpr int WATER_TEMP_ALERT = 110;
+constexpr int OIL_TEMP_ALERT = 120;
+constexpr int TRANSMISSION_TEMP_ALERT = 120;
+
+// 油圧計と中央のLOW警告の共通座標
+constexpr int PRESSURE_CENTER_X = 94;
+constexpr int PRESSURE_CENTER_Y = 105;
 
 // ── 画面サイズ ──
 constexpr int LCD_WIDTH = 320;
@@ -97,6 +105,7 @@ constexpr unsigned long FRAME_INTERVAL_US = 1000000UL / 60;
 constexpr uint8_t ADC_CH_WATER_TEMP = 1;
 constexpr uint8_t ADC_CH_OIL_PRESSURE = 2;
 constexpr uint8_t ADC_CH_OIL_TEMP = 0;
+constexpr uint8_t ADC_CH_TRANSMISSION_TEMP = 3;
 
 // サンプリング数設定
 constexpr int PRESSURE_SAMPLE_SIZE = 5;

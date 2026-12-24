@@ -16,7 +16,7 @@ class Reference:
         self.sensors = sensors
         self.filtered = {}
         self.monitored = {}
-        self.maxima = [None, None, None]
+        self.maxima = [None] * 4
         self.samples = deque(maxlen=settings['median_size'])
         self.lux_sample = self.lux_median = 0
         self.last_als = 0
@@ -96,16 +96,16 @@ class Reference:
 
         for index, (key, sensor, alpha) in enumerate([
                 ('oil_c', 'oil_temp', 0.1), ('water_c', 'water_temp', 0.1),
-                ('pressure_bar', 'pressure', self.settings['pressure_alpha'])]):
+                ('pressure_bar', 'pressure', self.settings['pressure_alpha']), ('transmission_c', 'transmission_temp', 0.1)]):
             target = float32(sample[key]) if self.sensors[sensor] else 0.0
-            valid = bool(self.sensors[sensor]) and sample.get('status', [1, 1, 1])[index] == 1
+            valid = bool(self.sensors[sensor]) and sample.get('status', [1] * 4)[index] == 1
             if key == 'pressure_bar':
                 target = min(target, 15.0)
                 valid = valid and target < 11 and not sample.get('pressure_fault', False)
             else:
                 valid = valid and math.isfinite(target) and target < 199
             if valid:
-                candidate = int(target) if index == 0 else target
+                candidate = int(target) if key in ('oil_c', 'transmission_c') else target
                 self.maxima[index] = candidate if self.maxima[index] is None else max(self.maxima[index], candidate)
                 previous = self.filtered.get(key, target)
                 self.filtered[key] = float32(previous + float32(float32(alpha) * float32(target - previous)))
@@ -113,7 +113,7 @@ class Reference:
             else:
                 self.filtered.pop(key, None)
                 self.monitored[key] = 0.0
-        pressure_valid = sample.get('status', [1, 1, 1])[2] == 1 and sample['pressure_bar'] < 11 and not sample.get('pressure_fault', False)
+        pressure_valid = sample.get('status', [1] * 4)[2] == 1 and sample['pressure_bar'] < 11 and not sample.get('pressure_fault', False)
         low = self.warning.step(now + sample.get('adc_wait_ms', 0), sample['g'] if pressure_valid else 0, self.monitored['pressure_bar'], sample.get('g_direction', 'Right'))
         self.low_visible = low
         result = self.snapshot(low and not menu)
@@ -126,8 +126,8 @@ class Reference:
 
     def snapshot(self, low):
         return {**{key: round(self.monitored[key], 4) if key in self.monitored else None
-                   for key in ('oil_c', 'water_c', 'pressure_bar')},
-                'monitor': [round(self.monitored.get(key, 0), 4) for key in ('oil_c', 'water_c', 'pressure_bar')],
+                   for key in ('oil_c', 'water_c', 'pressure_bar', 'transmission_c')},
+                'monitor': [round(self.monitored.get(key, 0), 4) for key in ('oil_c', 'water_c', 'pressure_bar', 'transmission_c')],
                 'maxima': self.maxima.copy(), 'racing': self.racing, 'low': low, 'warning_history': self.warning.history, 'low_event': self.warning.event.copy(),
                 'warning_state': self.warning.state, 'brightness_mode': self.mode,
                 'brightness_pwm': self.settings['brightness'][self.mode],
@@ -199,7 +199,7 @@ def check_expectations(frame):
         raise RuntimeError(f'期待するR・LOWと実際の判定・画素が一致しません: {frame}')
     if actual['warning_history'] != expected['warning_history'] or frame['w_visible'] != (expected['warning_history'] and not frame['menu']):
         raise RuntimeError(f'W履歴の保持・消去・画素が一致しません: {frame}')
-    for key, tolerance in [('oil_c', 0.002), ('water_c', 0.002), ('pressure_bar', 0.0001)]:
+    for key, tolerance in [('oil_c', 0.002), ('water_c', 0.002), ('transmission_c', 0.002), ('pressure_bar', 0.0001)]:
         if not math.isclose(frame['sensor'][key], expected['sensor'][key], abs_tol=tolerance):
             raise RuntimeError(f'ADC変換・取得周期・平均化の期待値が一致しません: {key}, {frame}')
     for key in ('status', 'pressure_fault', 'adc_reads', 'adc_last', 'adc_connected', 'adc_begin_calls', 'adc_wait_ms'):
@@ -214,8 +214,8 @@ def check_expectations(frame):
             raise RuntimeError(f'低油圧履歴の期待値が一致しません: {key}, {frame}')
     if expected['low_event']['direction'] != actual['low_event']['direction']:
         raise RuntimeError(f'低油圧履歴の方向が一致しません: {frame}')
-    # 部分描画は油温0.1℃、水温0.05℃、油圧0.05bar未満の変化を保持する。
-    for key, tolerance in [('oil_c', 0.1006), ('water_c', 0.0506), ('pressure_bar', 0.0506)]:
+    # 温度は画素・数値で変化を判定し、油圧は0.05bar未満の変化を保持する。
+    for key, tolerance in [('oil_c', 0.002), ('water_c', 0.002), ('transmission_c', 0.002), ('pressure_bar', 0.0506)]:
         if frame['setup_error']:
             if expected[key] is not None or actual[key] is not None:
                 raise RuntimeError('初回loop前のゲージ値は未描画です')
@@ -223,6 +223,8 @@ def check_expectations(frame):
             raise RuntimeError(f'平滑化の期待値と描画値の差が更新幅を超えています: {key}, {frame}')
 
     for key, tolerance in [('monitor', 0.002), ('maxima', 0.002)]:
+        if len(expected[key]) != len(actual[key]):
+            raise RuntimeError(f'監視値のチャンネル数が一致しません: {key}')
         for wanted, observed in zip(expected[key], actual[key]):
             if (wanted is None or observed is None):
                 if wanted is not observed:

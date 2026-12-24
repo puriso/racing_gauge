@@ -7,9 +7,9 @@ from adc_steps import validate_adc_steps
 
 
 def fixture():
-    frames = [{'raw': {'adc': [151, 168, 551, 0]}} for _ in range(48)]
+    frames = [{'raw': {'adc': [151, 168, 551, 181]}} for _ in range(48)]
     values = list(range(2048)) + list(range(2046, -1, -1)) + list(range(1, 11))
-    frames.extend({'raw': {'adc': [value, value, value, 0]}} for value in values)
+    frames.extend({'raw': {'adc': [value, value, value, value]}} for value in values)
     return frames
 
 
@@ -21,9 +21,9 @@ class AdcStepsTest(unittest.TestCase):
     def test_accepts_every_count_on_both_legs_without_holds(self):
         validate_adc_steps(self.frames)
         self.assertEqual(self.frames[48]['raw']['adc'], [0, 0, 0, 0])
-        self.assertEqual(self.frames[49]['raw']['adc'], [1, 1, 1, 0])
-        self.assertEqual(self.frames[2095]['raw']['adc'], [2047, 2047, 2047, 0])
-        self.assertEqual(self.frames[2096]['raw']['adc'], [2046, 2046, 2046, 0])
+        self.assertEqual(self.frames[49]['raw']['adc'], [1, 1, 1, 1])
+        self.assertEqual(self.frames[2095]['raw']['adc'], [2047, 2047, 2047, 2047])
+        self.assertEqual(self.frames[2096]['raw']['adc'], [2046, 2046, 2046, 2046])
         self.assertEqual(self.frames[4142]['raw']['adc'], [0, 0, 0, 0])
 
     def test_rejects_skipped_intermediate_count(self):
@@ -55,8 +55,8 @@ class AdcStepsTest(unittest.TestCase):
             latest = samples[frame['sample_index']]
             frame['raw']['adc'] = [latest[f'adc{channel}'] for channel in range(4)]
         validate_adc_steps(frames, samples)
-        self.assertEqual(frames[49]['raw']['adc'], [1, 1, 1, 0])
-        self.assertEqual(frames[50]['raw']['adc'], [2, 2, 2, 0])
+        self.assertEqual(frames[49]['raw']['adc'], [1, 1, 1, 1])
+        self.assertEqual(frames[50]['raw']['adc'], [2, 2, 2, 2])
         # 2秒直後、24FPSでは直接描画されない取得値だけを壊す。
         self.assertNotIn(121, [frame['sample_index'] for frame in frames])
         samples[121]['adc0'] = 2

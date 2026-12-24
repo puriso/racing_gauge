@@ -1,232 +1,134 @@
 #ifndef DRAW_FILL_ARC_METER_H
 #define DRAW_FILL_ARC_METER_H
 
-#include <M5GFX.h>  // 必要なライブラリをインクルード
+#include <M5GFX.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <cstring>
-#include <limits>
+#include <cstdio>
 
-// std::clamp が利用できない環境向けの簡易版
-template <typename T>
-static inline T clampValue(T val, T low, T high)
-{
-  if (val < low) return low;
-  if (val > high) return high;
-  return val;
-}
+#include "config.h"
 
-struct MeterValueCache
+namespace pressure
 {
-  char text[16] = {};
+constexpr int RADIUS = 89;
+constexpr int INNER_RADIUS = 76;
+constexpr int STEPS = 20;
+constexpr float START_DEGREES = -270.0F;
+constexpr float RED_ZONE = 8.0F;
+constexpr uint16_t TRACK = rgb565(37, 39, 41);
+
+struct Point
+{
+  int x;
+  int y;
 };
 
-void drawFillArcMeter(M5Canvas& canvas, float value, float minValue, float maxValue, float threshold,
-                      uint16_t overThresholdColor, const char* unit, const char* label,
-                      float& previousValue,  // 前回描画した値
-                      float tickStep,        // 目盛の間隔（細かい目盛り）
-                      bool isUseDecimal,     // 小数点を表示するかどうか
-                      int x, int y, bool drawStatic,
-                      float majorTickStep = -1.0f,  // 数字を表示する目盛間隔（負なら旧仕様）
-                      float labelStart = 0.0f,      // ラベル描画を開始する値
-                      MeterValueCache* valueCache = nullptr, const char* statusText = nullptr)
+struct Region
 {
-  // 左端を 1px 固定しつつ数値表示位置は従来通りに保つ
-  const int GAUGE_LEFT = x + 1;                    // 円メーターの左端
-  const int CENTER_X_CORRECTED = GAUGE_LEFT + 70;  // 半径 70px を考慮した中心X座標
-  const int VALUE_BASE_X = x + 160;                // 数値表示位置
-  const int VALUE_WIDTH = 80;                      // 24ptの3桁数値（78px）を収める幅
-  const int CENTER_Y_CORRECTED = y + 90 - 10;      // スプライト内の中心Y座標
-  const int RADIUS = 70;                           // 半円メーターの半径
-  const int ARC_WIDTH = 10;                        // 弧の幅
+  int x = 0;
+  int y = 0;
+  int width = 0;
+  int height = 0;
+};
 
-  const uint16_t BACKGROUND_COLOR = COLOR_BLACK;  // 背景色
-  const uint16_t ACTIVE_COLOR = COLOR_WHITE;      // 現在の値の色
-  const uint16_t INACTIVE_COLOR = 0x18E3;         // メーター全体の背景色
-  const uint16_t TEXT_COLOR = COLOR_WHITE;        // テキストの色
+constexpr Region VALUE_AREA{104, 133, 84, 70};
+constexpr Region LOW_AREA{PRESSURE_CENTER_X - 42, PRESSURE_CENTER_Y - 22, 84, 44};
 
-  // 温度が199℃以上ならセンサー異常として扱う
-  if (strcmp(unit, "Celsius") == 0 && value >= 199.0f)
-  {
-    value = 0.0f;
-  }
-
-  // 値を範囲内に収める
-  float clampedValue = value;
-  if (clampedValue < minValue)
-    clampedValue = minValue;
-  else if (clampedValue > maxValue)
-    clampedValue = maxValue;
-
-  // 初回は全体を描画してキャッシュを初期化
-  if (drawStatic || std::isnan(previousValue))
-  {
-    canvas.fillArc(CENTER_X_CORRECTED, CENTER_Y_CORRECTED, RADIUS - ARC_WIDTH, RADIUS, -270, 0, INACTIVE_COLOR);
-    // 初期値を0にして次の処理でバーを全描画
-    // 温度や油圧の初期表示を0とするため
-    previousValue = 0.0f;
-  }
-
-  if (drawStatic)
-  {
-    // レッドゾーンの背景を描画
-    // 背景グレーと 1px の隙間を空け常に赤で表示する
-    float redZoneStartAngle = -270 + ((threshold - minValue) / (maxValue - minValue) * 270.0);
-    canvas.fillArc(CENTER_X_CORRECTED, CENTER_Y_CORRECTED,
-                   RADIUS - ARC_WIDTH - 9,  // 内側半径
-                   RADIUS - ARC_WIDTH - 4,  // 外側半径
-                   redZoneStartAngle, 0,
-                   COLOR_RED);  // レッドゾーンは常に赤表示
-  }
-
-  // 前回値との比較で変更部分のみ更新
-  float prevValue = std::isnan(previousValue) ? minValue : clampValue(previousValue, minValue, maxValue);
-  float prevAngle = -270 + ((prevValue - minValue) / (maxValue - minValue) * 270.0);
-  float currAngle = -270 + ((clampedValue - minValue) / (maxValue - minValue) * 270.0);
-
-  bool prevOver = prevValue >= threshold;
-  bool currOver = clampedValue >= threshold;
-
-  if (currOver)
-  {
-    if (!prevOver)
-    {
-      // レッドゾーンに入ったのでバー全体を赤く塗り替える
-      canvas.fillArc(CENTER_X_CORRECTED, CENTER_Y_CORRECTED, RADIUS - ARC_WIDTH, RADIUS, -270, currAngle,
-                     overThresholdColor);
-    }
-    else if (currAngle > prevAngle)
-    {
-      // 増加分のみ赤で更新
-      canvas.fillArc(CENTER_X_CORRECTED, CENTER_Y_CORRECTED, RADIUS - ARC_WIDTH, RADIUS, prevAngle, currAngle,
-                     overThresholdColor);
-    }
-    else if (currAngle < prevAngle)
-    {
-      // 減少分を消去
-      canvas.fillArc(CENTER_X_CORRECTED, CENTER_Y_CORRECTED, RADIUS - ARC_WIDTH, RADIUS, currAngle, prevAngle,
-                     INACTIVE_COLOR);
-    }
-  }
-  else
-  {  // 閾値未満
-    if (prevOver)
-    {
-      // レッドゾーンから戻ったので白色で描き直す
-      canvas.fillArc(CENTER_X_CORRECTED, CENTER_Y_CORRECTED, RADIUS - ARC_WIDTH, RADIUS, -270, currAngle, ACTIVE_COLOR);
-      if (prevAngle > currAngle)
-      {
-        canvas.fillArc(CENTER_X_CORRECTED, CENTER_Y_CORRECTED, RADIUS - ARC_WIDTH, RADIUS, currAngle, prevAngle,
-                       INACTIVE_COLOR);
-      }
-    }
-    else
-    {
-      if (currAngle > prevAngle)
-      {
-        canvas.fillArc(CENTER_X_CORRECTED, CENTER_Y_CORRECTED, RADIUS - ARC_WIDTH, RADIUS, prevAngle, currAngle,
-                       ACTIVE_COLOR);
-      }
-      else if (currAngle < prevAngle)
-      {
-        canvas.fillArc(CENTER_X_CORRECTED, CENTER_Y_CORRECTED, RADIUS - ARC_WIDTH, RADIUS, currAngle, prevAngle,
-                       INACTIVE_COLOR);
-      }
-    }
-  }
-
-  previousValue = clampedValue;
-
-  if (drawStatic)
-  {
-    // 目盛ラベルと目盛り線を描画
-    int tickCount = static_cast<int>((maxValue - minValue) / tickStep) + 1;
-    for (int i = 0; i < tickCount; ++i)
-    {
-      float scaledValue = minValue + (tickStep * i);
-      float angle = 270 - ((270.0 / (tickCount - 1)) * i);  // 開始位置のロジックを維持
-      float rad = radians(angle);
-
-      // 主要目盛かどうかを判定（majorTickStep が負なら従来と同じ判定）
-      bool isMajorTick;
-      if (majorTickStep < 0)
-      {
-        isMajorTick = (fmod(scaledValue, 1.0f) == 0.0f);
-      }
-      else
-      {
-        float diff = fmod(scaledValue - labelStart, majorTickStep);
-        isMajorTick = (scaledValue >= labelStart) && (fabsf(diff) < 0.01f || fabsf(diff - majorTickStep) < 0.01f);
-      }
-
-      // 主要目盛は長めの線、細かい目盛は短めの線を描画
-      int innerRadius = isMajorTick ? (RADIUS - ARC_WIDTH - 10) : (RADIUS - ARC_WIDTH - 8);
-      int outerRadius = isMajorTick ? (RADIUS - ARC_WIDTH - 5) : (RADIUS - ARC_WIDTH - 7);
-
-      int lineX1 = CENTER_X_CORRECTED + (cosf(rad) * innerRadius);
-      int lineY1 = CENTER_Y_CORRECTED - (sinf(rad) * innerRadius);
-      int lineX2 = CENTER_X_CORRECTED + (cosf(rad) * outerRadius);
-      int lineY2 = CENTER_Y_CORRECTED - (sinf(rad) * outerRadius);
-
-      canvas.drawLine(lineX1, lineY1, lineX2, lineY2, COLOR_WHITE);
-
-      bool drawLabel = isMajorTick;
-
-      if (drawLabel)
-      {
-        int labelX = CENTER_X_CORRECTED + (cosf(rad) * (RADIUS - ARC_WIDTH - 15));
-        int labelY = CENTER_Y_CORRECTED - (sinf(rad) * (RADIUS - ARC_WIDTH - 15));
-
-        char labelText[6];
-        snprintf(labelText, sizeof(labelText), "%.0f", scaledValue);
-
-        canvas.setTextFont(1);
-        canvas.setFont(&fonts::Font0);
-        canvas.setTextColor(TEXT_COLOR, BACKGROUND_COLOR);
-        canvas.setCursor(labelX - (canvas.textWidth(labelText) / 2), labelY - 4);
-        canvas.print(labelText);
-      }
-    }
-
-    // 単位とメーター名を表示
-    char combinedLabel[30];
-    snprintf(combinedLabel, sizeof(combinedLabel), "%s / %s", label, unit);
-    canvas.setFont(&fonts::Font0);
-    int labelX = CENTER_X_CORRECTED + 8;
-    int labelY = CENTER_Y_CORRECTED + RADIUS + 12;
-    canvas.setCursor(labelX - (canvas.textWidth(combinedLabel) / 2), labelY);
-    canvas.print(combinedLabel);
-  }
-
-  // 値を右下に表示
-  char valueText[10];
-  if (statusText != nullptr)
-  {
-    snprintf(valueText, sizeof(valueText), "%s", statusText);
-  }
-  else if (isUseDecimal)
-  {
-    snprintf(valueText, sizeof(valueText), "%.1f", value);
-  }
-  else
-  {
-    snprintf(valueText, sizeof(valueText), "%.0f", round(value));
-  }
-
-  int valueX = VALUE_BASE_X;  // 数字は固定位置に表示
-  int valueY = CENTER_Y_CORRECTED + RADIUS - 20;
-
-  // 同じ表示文字列なら、大きなフォントの消去と再描画を省く。
-  if (!drawStatic && valueCache != nullptr && strcmp(valueCache->text, valueText) == 0) return;
-  if (valueCache != nullptr) snprintf(valueCache->text, sizeof(valueCache->text), "%s", valueText);
-  canvas.setFont(&FreeSansBold24pt7b);
-  int clearHeight = canvas.fontHeight();
-  canvas.fillRect(valueX - VALUE_WIDTH, valueY - clearHeight / 2 - 2, VALUE_WIDTH, clearHeight + 4, BACKGROUND_COLOR);
-  if (statusText != nullptr || canvas.textWidth(valueText) > VALUE_WIDTH) canvas.setFont(&fonts::FreeSansBold12pt7b);
-  canvas.setTextColor(TEXT_COLOR, BACKGROUND_COLOR);
-  canvas.setCursor(valueX - canvas.textWidth(valueText), valueY - (canvas.fontHeight() / 2));
-  canvas.print(valueText);
+inline auto angle(float bar) -> float
+{
+  // M5GFXは終点の傾きに 1/sin を使うため、上限を負のゼロにしない。
+  return START_DEGREES + (-START_DEGREES * bar / MAX_OIL_PRESSURE_METER);
 }
+
+class Arc
+{
+ public:
+  void initialize(M5Canvas& canvas)
+  {
+    previous = 0.0F;
+    fill(canvas, 0, MAX_OIL_PRESSURE_METER, TRACK);
+    canvas.fillArc(PRESSURE_CENTER_X, PRESSURE_CENTER_Y, INNER_RADIUS - 9, INNER_RADIUS - 4, angle(RED_ZONE), 0, COLOR_RED);
+    canvas.setTextColor(COLOR_WHITE);
+    canvas.setTextDatum(m5gfx::textdatum_t::middle_center);
+    canvas.setFont(&fonts::Font2);
+    for (int i = 0; i <= STEPS; ++i)
+    {
+      const float degrees = angle(static_cast<float>(i) * MAX_OIL_PRESSURE_METER / STEPS);
+      const float cosine = cosf(radians(degrees));
+      const float sine = sinf(radians(degrees));
+      const auto point = [cosine, sine](float radius)
+      {
+        return Point{PRESSURE_CENTER_X + static_cast<int>(lroundf(cosine * radius)),
+                     PRESSURE_CENTER_Y + static_cast<int>(lroundf(sine * radius))};
+      };
+      // 目盛を描くときに弧の中心線も保存し、走行中の転送範囲計算では三角関数を使わない。
+      centers[i] = point((RADIUS + INNER_RADIUS) / 2);
+      const bool major = i % 2 == 0;
+      const Point inner = point(major ? 66 : 69);
+      const Point outer = point(72);
+      canvas.drawLine(inner.x, inner.y, outer.x, outer.y, COLOR_WHITE);
+      if (major)
+      {
+        const Point label = point(56);
+        std::array<char, 4> text{};
+        snprintf(text.data(), text.size(), "%d", i / 2);
+        canvas.drawString(text.data(), label.x, label.y);
+      }
+    }
+    canvas.drawString("OIL.P / x100kPa", PRESSURE_CENTER_X, 218);
+    canvas.setTextDatum(m5gfx::textdatum_t::top_left);
+  }
+
+  auto update(M5Canvas& canvas, float value) -> Region
+  {
+    const float current = std::max(0.0F, std::min(value, MAX_OIL_PRESSURE_METER));
+    if (current == previous) return {};
+    const bool recolor = (previous >= RED_ZONE) != (current >= RED_ZONE);
+    const float start = recolor ? 0.0F : std::min(previous, current);
+    const float end = std::max(previous, current);
+    const auto area = bounds(start, end);
+    // 弧の走査とLCD転送を同じ矩形に限定する。
+    canvas.setClipRect(area.x, area.y, area.width, area.height);
+    if (current < previous) fill(canvas, current, previous, TRACK);
+    if (current > start) fill(canvas, start, current, current >= RED_ZONE ? COLOR_RED : COLOR_WHITE);
+    canvas.clearClipRect();
+    previous = current;
+    return area;
+  }
+
+ private:
+  float previous = 0.0F;
+  std::array<Point, STEPS + 1> centers{};
+
+  static void fill(M5Canvas& canvas, float from, float to, uint16_t color)
+  {
+    canvas.fillArc(PRESSURE_CENTER_X, PRESSURE_CENTER_Y, INNER_RADIUS, RADIUS, angle(from), angle(to), color);
+  }
+
+  auto bounds(float from, float to) const -> Region
+  {
+    // 最寄りの目盛から最大6.75度（外周で約11px）と弧の半幅、丸め分を含める。
+    constexpr int MARGIN = 19;
+    const int first = static_cast<int>(lroundf(from * STEPS / MAX_OIL_PRESSURE_METER));
+    const int last = static_cast<int>(lroundf(to * STEPS / MAX_OIL_PRESSURE_METER));
+    Point low = centers[first];
+    Point high = low;
+    for (int i = first + 1; i <= last; ++i)
+    {
+      low.x = std::min(low.x, centers[i].x);
+      low.y = std::min(low.y, centers[i].y);
+      high.x = std::max(high.x, centers[i].x);
+      high.y = std::max(high.y, centers[i].y);
+    }
+    const int left = std::max(PRESSURE_CENTER_X - RADIUS, low.x - MARGIN);
+    const int top = std::max(PRESSURE_CENTER_Y - RADIUS, low.y - MARGIN);
+    const int right = std::min(PRESSURE_CENTER_X + RADIUS, high.x + MARGIN);
+    const int bottom = std::min(PRESSURE_CENTER_Y + RADIUS, high.y + MARGIN);
+    return {left, top, right - left + 1, bottom - top + 1};
+  }
+};
+}  // namespace pressure
 
 #endif  // DRAW_FILL_ARC_METER_H

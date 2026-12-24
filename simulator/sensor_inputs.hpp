@@ -49,9 +49,9 @@ auto sensorInputs(const Target& target) -> RawInputs
   constexpr float PRESSURE_ZERO_V = 0.5F;
   constexpr float PRESSURE_BAR_PER_V = 2.5F;
   const auto pressure = voltageToAdc((PRESSURE_ZERO_V + (target.pressure / PRESSURE_BAR_PER_V)) / FIXTURE_CORRECTION);
-  // 配線通りCH0=油温、CH1=水温、CH2=油圧。温度・Gの取得後の変数には書き込まない。
+  // 配線通りCH0=油温、CH1=水温、CH2=油圧、CH3=ミッション油温。温度・Gの取得後の変数には書き込まない。
   return {
-      {temperatureToAdc(target.oil), temperatureToAdc(target.water), pressure, 0},
+      {temperatureToAdc(target.oil), temperatureToAdc(target.water), pressure, temperatureToAdc(target.transmission)},
       {FIXTURE_AX_BIAS, FIXTURE_AY_BIAS + target.acceleration, 1.0F},
       target.menu,
       target.lux,

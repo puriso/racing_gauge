@@ -158,16 +158,28 @@ static void sensorFaultAndRecovery()
   float normalTemp = waterTemperatureSamples[0];
   expect(normalTemp < 199.0F, "正常な温度を取得する");
   expect(calculateAverage(oilPressureSamples) > 0.0F, "正常な油圧を取得する");
+  expect(transmissionTemperatureStatus == SensorStatus::Pending, "A3を水温と同じフレームで取得しない");
+  const int conversions = fake::conversions;
+  clockMs = 1249;
+  acquireSensorData();
+  expect(fake::conversions == conversions + 2, "中間時刻の直前までは油圧の2変換だけ");
+  clockMs = 1250;
+  acquireSensorData();
+  expect(fake::conversions == conversions + 6 && transmissionTemperatureStatus == SensorStatus::Valid,
+         "250ms後に油圧とA3の捨て読み・本読みを行う");
+  expect(std::fabs(calculateAverage(transmissionTemperatureSamples) - normalTemp) < 0.001F, "同じ分圧回路で温度を換算する");
   fake::resultFailure = true;
-  clockMs = 1100;
+  clockMs = 1300;
   acquireSensorData();
   expect(oilPressureStatus == SensorStatus::CommunicationError &&
              waterTemperatureStatus == SensorStatus::CommunicationError &&
-             oilTemperatureStatus == SensorStatus::CommunicationError,
+             oilTemperatureStatus == SensorStatus::CommunicationError &&
+             transmissionTemperatureStatus == SensorStatus::CommunicationError,
          "次回の温度取得を待たず全チャンネルを無効化する");
   expect(calculateAverage(oilPressureSamples) == 0.0F, "通信失敗後に古い油圧サンプルを残さない");
   expect(calculateAverage(waterTemperatureSamples) == 200.0F, "水温異常を正常値と平均しない");
   expect(calculateAverage(oilTemperatureSamples) == 200.0F, "油温異常を正常値と平均しない");
+  expect(calculateAverage(transmissionTemperatureSamples) == 200.0F, "ミッション油温も通信異常で即時無効化する");
   fake::resultFailure = false;
   clockMs = 2500;
   acquireSensorData();
@@ -175,6 +187,9 @@ static void sensorFaultAndRecovery()
          "通信復帰直後の油圧を異常時の0で薄めない");
   expect(std::fabs(calculateAverage(waterTemperatureSamples) - normalTemp) < 0.001F, "復帰時は正常値から再開する");
   expect(std::fabs(calculateAverage(oilTemperatureSamples) - normalTemp) < 0.001F, "油温も正常値から再開する");
+  clockMs = 2750;
+  acquireSensorData();
+  expect(std::fabs(calculateAverage(transmissionTemperatureSamples) - normalTemp) < 0.001F, "A3も正常値から再開する");
 }
 
 static void pressureSignalRecovery()

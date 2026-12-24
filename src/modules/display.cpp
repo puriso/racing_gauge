@@ -1,6 +1,7 @@
 #include "display.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -18,22 +19,63 @@ M5GFX display;
 M5Canvas mainCanvas(&display);
 ReviewNavigation reviewNavigation;
 
-static bool pressureGaugeInitialized = false;
-static bool waterGaugeInitialized = false;
+namespace
+{
+constexpr int TEMP_X = 203;
+constexpr int TEMP_WIDTH = 108;
+constexpr int TEMP_HEIGHT = 10;
+constexpr int ROW_HEIGHT = LCD_HEIGHT / 3;
+constexpr int BAR_Y = 62;
+constexpr int NO_MAXIMUM = INT16_MIN;
+constexpr int MAX_Y = 6;
+constexpr int MAX_HEIGHT = 9;
+constexpr int NUMBER_Y = 18;
+constexpr int NUMBER_HEIGHT = 43;
+constexpr int UNIT_WIDTH = 20;
+
+struct TemperatureScale
+{
+  int top;
+  float alert;
+};
+
+constexpr TemperatureScale WATER_SCALE{0, WATER_TEMP_ALERT};
+constexpr TemperatureScale OIL_SCALE{ROW_HEIGHT, OIL_TEMP_ALERT};
+constexpr TemperatureScale TRANSMISSION_SCALE{2 * ROW_HEIGHT, TRANSMISSION_TEMP_ALERT};
+
+struct TemperatureRow
+{
+  float value = std::numeric_limits<float>::quiet_NaN();
+  int width = -1;
+  int maximum = NO_MAXIMUM;
+  SensorStatus status = SensorStatus::Pending;
+  bool hot = false;
+};
+
+struct DisplayCache
+{
+  float pressureAvg = std::numeric_limits<float>::quiet_NaN();
+  SensorStatus pressureStatus = SensorStatus::Pending;
+  int pressureNumber = 0;
+  TemperatureRow water;
+  TemperatureRow oil;
+  TemperatureRow transmission;
+};
+
+DisplayCache displayCache;
+pressure::Arc pressureArc;
+}  // namespace
 
 RecordedMaximum<float> recordedMaxOilPressure;
 RecordedMaximum<float> recordedMaxWaterTemp;
 RecordedMaximum<int> recordedMaxOilTempTop;
+RecordedMaximum<int> recordedMaxTransmissionTemp;
+
 // 監視値は詳細画面の表示中も更新し、描画キャッシュとは分ける。
 static float monitoredPressure = 0.0F;
 static float monitoredWaterTemp = 0.0F;
 static float monitoredOilTemp = 0.0F;
-static MeterValueCache pressureTextCache;
-static MeterValueCache waterTextCache;
-static SensorStatus drawnPressureStatus = SensorStatus::Pending;
-static SensorStatus drawnWaterStatus = SensorStatus::Pending;
-static SensorStatus drawnOilStatus = SensorStatus::Pending;
-static bool oilBarInitialized = false;
+static float monitoredTransmissionTemp = 0.0F;
 
 static auto sensorText(SensorStatus status) -> const char*
 {
@@ -41,216 +83,215 @@ static auto sensorText(SensorStatus status) -> const char*
   return status == SensorStatus::Pending || status == SensorStatus::Disabled ? "---" : "ERR";
 }
 
-static void transferRegion(int x, int y, int width, int height)
+static void transferRegion(const pressure::Region& area)
 {
+  if (area.width == 0) return;
   // 転送先をクリップすると、元スプライトの行幅を保ったまま部分転送できる。
-  display.setClipRect(x, y, width, height);
+  display.setClipRect(area.x, area.y, area.width, area.height);
   mainCanvas.pushSprite(0, 0);
 }
 
-static void finishTransfer()
+static void drawScale()
 {
-  // 転送元を次フレームで書き換える前に、転送先のDMA完了を待つ。
+  mainCanvas.fillScreen(COLOR_BLACK);
+  mainCanvas.setTextSize(1);
+  pressureArc.initialize(mainCanvas);
+  constexpr int DIVIDER_X = 193;
+  constexpr uint16_t LINE = rgb565(48, 50, 52);
+  mainCanvas.drawFastVLine(DIVIDER_X, 0, LCD_HEIGHT, LINE);
+  constexpr std::array<const char*, 3> LABELS{"WATER.T", "OIL.T", "T/M.T"};
+  for (int i = 0; i < 3; ++i)
+  {
+    const int y = i * ROW_HEIGHT;
+    if (i != 0) mainCanvas.drawFastHLine(TEMP_X, y, TEMP_WIDTH, LINE);
+    mainCanvas.drawString(LABELS[i], TEMP_X, y + 2);
+  }
+  mainCanvas.setFont(&fonts::Font0);
+}
+
+static void drawTemperatureValue(int top, const TemperatureRow& row)
+{
+  const char* message = sensorText(row.status);
+  constexpr int RIGHT = TEMP_X + TEMP_WIDTH;
+  const int center = top + NUMBER_Y + NUMBER_HEIGHT / 2;
+  mainCanvas.fillRect(TEMP_X, top + NUMBER_Y, TEMP_WIDTH, NUMBER_HEIGHT, COLOR_BLACK);
+  mainCanvas.setTextDatum(m5gfx::textdatum_t::middle_right);
+  mainCanvas.setTextColor(row.hot ? COLOR_RED : COLOR_WHITE);
+  if (message != nullptr)
+  {
+    mainCanvas.setFont(&fonts::FreeSansBold18pt7b);
+    if (row.status != SensorStatus::Pending && row.status != SensorStatus::Disabled)
+    {
+      mainCanvas.setTextColor(COLOR_ORANGE);
+    }
+    mainCanvas.drawString(message, RIGHT, center);
+  }
+  else
+  {
+    std::array<char, 8> text{};
+    snprintf(text.data(), text.size(), "%d", static_cast<int>(row.value));
+    mainCanvas.setFont(&fonts::FreeSansBold24pt7b);
+    if (mainCanvas.textWidth(text.data()) > TEMP_WIDTH - UNIT_WIDTH)
+    {
+      mainCanvas.setFont(&fonts::FreeSansBold18pt7b);
+    }
+    mainCanvas.drawString(text.data(), RIGHT - UNIT_WIDTH, center);
+    const auto color = row.hot ? COLOR_RED : COLOR_GRAY;
+    mainCanvas.setTextColor(color);
+    mainCanvas.setFont(&fonts::Font2);
+    mainCanvas.drawCircle(RIGHT - 14, center + 5, 2, color);
+    mainCanvas.drawString("C", RIGHT, center + 10);
+  }
+  mainCanvas.setTextDatum(m5gfx::textdatum_t::top_left);
+}
+
+static void drawBar(int top, const TemperatureRow& row)
+{
+  constexpr int RANGE = TEMP_BAR_MAX - TEMP_BAR_MIN;
+  constexpr int TICK_STEP = 10;
+  mainCanvas.fillRect(TEMP_X, top, TEMP_WIDTH, TEMP_HEIGHT, pressure::TRACK);
+  if (row.width > 0)
+  {
+    mainCanvas.fillRect(TEMP_X, top, row.width, TEMP_HEIGHT, row.hot ? COLOR_RED : COLOR_WHITE);
+  }
+  for (int mark = TEMP_BAR_MIN + TICK_STEP; mark < TEMP_BAR_MAX; mark += TICK_STEP)
+  {
+    const int offset = ((TEMP_WIDTH * (mark - TEMP_BAR_MIN)) + (RANGE / 2)) / RANGE;
+    mainCanvas.drawFastVLine(TEMP_X + offset, top, mark == 100 ? TEMP_HEIGHT : 4, COLOR_BLACK);
+  }
+}
+
+static auto drawTemperature(TemperatureRow& row, const TemperatureScale& scale, float value, SensorStatus status,
+                            int maximum) -> pressure::Region
+{
+  constexpr float RANGE = TEMP_BAR_MAX - TEMP_BAR_MIN;
+  const bool initialize = row.width < 0;
+  const bool hot = status == SensorStatus::Valid && value >= scale.alert;
+  const float level = std::min(std::max(value - TEMP_BAR_MIN, 0.0F), RANGE);
+  const int width = status == SensorStatus::Valid ? static_cast<int>(lroundf(TEMP_WIDTH * level / RANGE)) : 0;
+  const int number = static_cast<int>(value);
+  const bool numberChanged = initialize || row.status != status || hot != row.hot || number != static_cast<int>(row.value);
+  const bool barChanged = width != row.width || hot != row.hot;
+  const bool maxChanged = initialize || maximum != row.maximum;
+  row = {value, width, maximum, status, hot};
+  if (!numberChanged && !barChanged && !maxChanged)
+  {
+    return {};
+  }
+
+  // 同じ段の変更だけをまとめ、バーだけの移動なら10行だけ送る。
+  int top = BAR_Y;
+  int bottom = MAX_Y + MAX_HEIGHT;
+  if (maxChanged)
+  {
+    mainCanvas.fillRect(TEMP_X + 62, scale.top + MAX_Y, 46, MAX_HEIGHT, COLOR_BLACK);
+    mainCanvas.setFont(&fonts::Font0);
+    mainCanvas.setTextColor(COLOR_GRAY);
+    std::array<char, 12> text{};
+    if (maximum != NO_MAXIMUM)
+    {
+      snprintf(text.data(), text.size(), "MAX %d", maximum);
+    }
+    mainCanvas.drawRightString(maximum == NO_MAXIMUM ? "MAX ---" : text.data(), TEMP_X + TEMP_WIDTH, scale.top + MAX_Y);
+    top = MAX_Y;
+  }
+  if (numberChanged)
+  {
+    drawTemperatureValue(scale.top, row);
+    top = std::min(top, NUMBER_Y);
+    bottom = NUMBER_Y + NUMBER_HEIGHT;
+  }
+  if (barChanged)
+  {
+    drawBar(scale.top + BAR_Y, row);
+    bottom = BAR_Y + TEMP_HEIGHT;
+  }
+  return {TEMP_X, scale.top + top, TEMP_WIDTH, bottom - top};
+}
+
+static void drawPressureValue(int number)
+{
+  const auto& area = pressure::VALUE_AREA;
+  const char* message = sensorText(oilPressureStatus);
+  std::array<char, 8> text{};
+  if (message == nullptr)
+  {
+    if (number < 100)
+      snprintf(text.data(), text.size(), "%d.%d", number / 10, number % 10);
+    else
+      snprintf(text.data(), text.size(), "%d", number / 10);
+  }
+  mainCanvas.fillRect(area.x, area.y, area.width, area.height, COLOR_BLACK);
+  mainCanvas.setFont(&fonts::FreeSansBold24pt7b);
+  mainCanvas.setTextSize(message != nullptr ? 0.8F : 1.2F);
+  mainCanvas.setTextColor(COLOR_WHITE);
+  mainCanvas.setTextDatum(m5gfx::textdatum_t::middle_right);
+  mainCanvas.drawString(message != nullptr ? message : text.data(), area.x + area.width - 2, area.y + area.height / 2);
+  mainCanvas.setTextDatum(m5gfx::textdatum_t::top_left);
+  mainCanvas.setTextSize(1);
+}
+
+void updateGauges()
+{
+  const bool initialize = std::isnan(displayCache.pressureAvg);
+  if (initialize) drawScale();
+  const float last = displayCache.pressureAvg;
+  const bool statusChanged = displayCache.pressureStatus != oilPressureStatus;
+  pressure::Region arc;
+  bool valueChanged = false;
+  if (initialize || statusChanged || fabsf(monitoredPressure - last) >= 0.05F)
+  {
+    arc = pressureArc.update(mainCanvas, monitoredPressure);
+    const int number = monitoredPressure < 9.95F ? static_cast<int>(lroundf(monitoredPressure * 10))
+                                                 : static_cast<int>(lroundf(monitoredPressure)) * 10;
+    valueChanged = initialize || statusChanged || displayCache.pressureNumber != number;
+    if (valueChanged) drawPressureValue(number);
+    displayCache.pressureNumber = number;
+    displayCache.pressureAvg = monitoredPressure;
+    displayCache.pressureStatus = oilPressureStatus;
+  }
+
+  const auto water = drawTemperature(
+      displayCache.water, WATER_SCALE, monitoredWaterTemp, waterTemperatureStatus,
+      recordedMaxWaterTemp.hasValue() ? static_cast<int>(lroundf(recordedMaxWaterTemp.value())) : NO_MAXIMUM);
+  const auto oil = drawTemperature(displayCache.oil, OIL_SCALE, monitoredOilTemp, oilTemperatureStatus,
+                                   recordedMaxOilTempTop.hasValue() ? recordedMaxOilTempTop.value() : NO_MAXIMUM);
+  const auto transmission = drawTemperature(
+      displayCache.transmission, TRANSMISSION_SCALE, monitoredTransmissionTemp, transmissionTemperatureStatus,
+      recordedMaxTransmissionTemp.hasValue() ? recordedMaxTransmissionTemp.value() : NO_MAXIMUM);
+
+  bool warnChanged = false;
+  drawLowPressureWarning(mainCanvas, warnChanged);
+  bool fpsChanged = false;
+#if FPS_DISPLAY_ENABLED
+  fpsChanged = drawFpsOverlay();
+#endif
+  const bool racingChanged = drawRacingIndicator(mainCanvas);
+  const bool historyChanged = drawLowWarningHistory(mainCanvas);
+  const bool indicators = fpsChanged || racingChanged || historyChanged;
+  if (!initialize && arc.width == 0 && !valueChanged && water.width == 0 && oil.width == 0 && transmission.width == 0 &&
+      !warnChanged && !indicators)
+    return;
+
+  // すべての描画を終えてから同じスプライトを転送し、DMA完了まで書き換えない。
+  display.startWrite();
+  if (initialize)
+  {
+    transferRegion({0, 0, LCD_WIDTH, LCD_HEIGHT});
+  }
+  else
+  {
+    transferRegion(arc);
+    if (valueChanged) transferRegion(pressure::VALUE_AREA);
+    if (warnChanged) transferRegion(pressure::LOW_AREA);
+    if (indicators) transferRegion({0, LCD_HEIGHT - 16, 32, fpsChanged ? 16 : 8});
+    transferRegion(water);
+    transferRegion(oil);
+    transferRegion(transmission);
+  }
   display.waitDMA();
   display.clearClipRect();
   display.endWrite();
-}
-
-// 前回描画したゲージ値
-static float prevPressureValue = std::numeric_limits<float>::quiet_NaN();
-static float prevWaterTempValue = std::numeric_limits<float>::quiet_NaN();
-
-struct DisplayCache
-{
-  float pressureAvg;
-  float waterTempAvg;
-  float oilTemp;
-  int16_t maxOilTemp;
-} displayCache = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN(),
-                  std::numeric_limits<float>::quiet_NaN(), INT16_MIN};
-
-// ────────────────────── 油温バー描画 ──────────────────────
-void drawOilTemperatureTopBar(M5Canvas& canvas, float oilTemp, const RecordedMaximum<int>& maxOilTemp)
-{
-  constexpr int MIN_TEMP = 80;
-  constexpr int MAX_TEMP = 130;
-  constexpr int ALERT_TEMP = 120;
-
-  constexpr int X = 20;
-  constexpr int Y = 15;
-  constexpr int W = 210;
-  constexpr int H = 20;
-  constexpr float RANGE = MAX_TEMP - MIN_TEMP;
-
-  static int previousWidth = -1;
-  static uint16_t previousColor = 0;
-  static int previousMax = -1;
-  static char previousText[16] = {};
-  const bool initialize = !oilBarInitialized;
-  const bool valid = oilTemperatureStatus == SensorStatus::Valid;
-  const float drawTemp = valid ? oilTemp : 0.0F;
-  const int barWidth = static_cast<int>(
-      W * (clampValue(drawTemp, static_cast<float>(MIN_TEMP), static_cast<float>(MAX_TEMP)) - MIN_TEMP) / RANGE);
-  const uint16_t barColor = drawTemp >= ALERT_TEMP ? COLOR_RED : COLOR_WHITE;
-  if (initialize || barColor != previousColor)
-  {
-    canvas.fillRect(X, Y, W, H, 0x18E3);
-    if (barWidth > 0) canvas.fillRect(X, Y, barWidth, H, barColor);
-  }
-  else if (barWidth > previousWidth)
-  {
-    canvas.fillRect(X + previousWidth, Y, barWidth - previousWidth, H, barColor);
-  }
-  else if (barWidth < previousWidth)
-  {
-    canvas.fillRect(X + barWidth, Y, previousWidth - barWidth, H, 0x18E3);
-  }
-  previousWidth = barWidth;
-  previousColor = barColor;
-
-  canvas.setTextSize(1);
-  canvas.setTextColor(COLOR_WHITE, COLOR_BLACK);
-  canvas.setFont(&fonts::Font0);
-  if (initialize)
-  {
-    const int marks[] = {80, 90, 100, 110, 120, 130};
-    for (int m : marks)
-    {
-      int tx = X + static_cast<int>(W * (m - MIN_TEMP) / RANGE);
-      canvas.drawPixel(tx, Y - 2, COLOR_WHITE);
-      canvas.setCursor(tx - 10, Y - 14);
-      canvas.printf("%d", m);
-    }
-  }
-  {
-    const int alertX = X + static_cast<int>(W * (ALERT_TEMP - MIN_TEMP) / RANGE);
-    canvas.drawLine(alertX, Y, alertX, Y + H - 2, COLOR_GRAY);
-  }
-  const int maximumValue = maxOilTemp.hasValue() ? maxOilTemp.value() : INT16_MIN;
-  if (initialize || maximumValue != previousMax)
-  {
-    canvas.fillRect(X, Y + H + 4, 215, 9, COLOR_BLACK);
-    canvas.setCursor(X, Y + H + 4);
-    if (maxOilTemp.hasValue())
-      canvas.printf("OIL.T / Celsius,  MAX:%03d", maxOilTemp.value());
-    else
-      canvas.print("OIL.T / Celsius,  MAX:---");
-    previousMax = maximumValue;
-  }
-  char tempStr[16];
-  const char* status = sensorText(oilTemperatureStatus);
-  if (status != nullptr)
-    snprintf(tempStr, sizeof(tempStr), "%s", status);
-  else
-    snprintf(tempStr, sizeof(tempStr), "%d", static_cast<int>(oilTemp));
-  if (initialize || strcmp(previousText, tempStr) != 0)
-  {
-    canvas.fillRect(238, 0, 82, 50, COLOR_BLACK);
-    canvas.setFont(&FreeSansBold24pt7b);
-    if (status != nullptr || canvas.textWidth(tempStr) > 80) canvas.setFont(&fonts::FreeSansBold12pt7b);
-    canvas.drawRightString(tempStr, LCD_WIDTH - 1, 2);
-    snprintf(previousText, sizeof(previousText), "%s", tempStr);
-  }
-  oilBarInitialized = true;
-}
-
-// ────────────────────── 画面更新＋ログ ──────────────────────
-void renderDisplayAndLog(float pressureAvg, float waterTempAvg, float oilTemp, const RecordedMaximum<int>& maxOilTemp)
-{
-  const int TOPBAR_Y = 0;
-  const int TOPBAR_H = 50;
-  const int GAUGE_H = 170;
-
-  const int16_t maximumValue = maxOilTemp.hasValue() ? maxOilTemp.value() : INT16_MIN;
-  // 水温は0.05度以上、油温は0.1度以上、油圧は0.05bar以上変化したら更新する
-  bool oilChanged = std::isnan(displayCache.oilTemp) || fabs(oilTemp - displayCache.oilTemp) >= 0.1F ||
-                    (maximumValue != displayCache.maxOilTemp) || drawnOilStatus != oilTemperatureStatus;
-  bool pressureChanged = std::isnan(displayCache.pressureAvg) || fabs(pressureAvg - displayCache.pressureAvg) >= 0.05F ||
-                         drawnPressureStatus != oilPressureStatus;
-  bool waterChanged = std::isnan(displayCache.waterTempAvg) || fabs(waterTempAvg - displayCache.waterTempAvg) >= 0.05F ||
-                      drawnWaterStatus != waterTemperatureStatus;
-
-  mainCanvas.setTextColor(COLOR_WHITE);
-
-  if (oilChanged)
-  {
-    if (!oilBarInitialized) mainCanvas.fillRect(0, TOPBAR_Y, LCD_WIDTH, TOPBAR_H, COLOR_BLACK);
-    drawOilTemperatureTopBar(mainCanvas, oilTemp, maxOilTemp);
-    displayCache.oilTemp = oilTemp;
-    displayCache.maxOilTemp = maximumValue;
-    drawnOilStatus = oilTemperatureStatus;
-  }
-
-  if (pressureChanged || !pressureGaugeInitialized)
-  {
-    if (!pressureGaugeInitialized)
-    {
-      mainCanvas.fillRect(0, 60, 160, GAUGE_H, COLOR_BLACK);
-    }
-    bool isUseDecimal = pressureAvg < 9.95F;
-    drawFillArcMeter(mainCanvas, pressureAvg, 0.0f, MAX_OIL_PRESSURE_METER, 8.0f, COLOR_RED, "x100kPa", "OIL.P",
-                     prevPressureValue, 0.5f, isUseDecimal, 0, 60, !pressureGaugeInitialized, -1.0F, 0.0F,
-                     &pressureTextCache, sensorText(oilPressureStatus));
-    drawnPressureStatus = oilPressureStatus;
-    pressureGaugeInitialized = true;
-    displayCache.pressureAvg = pressureAvg;
-  }
-
-  if (waterChanged || !waterGaugeInitialized)
-  {
-    if (!waterGaugeInitialized)
-    {
-      mainCanvas.fillRect(160, 60, 160, GAUGE_H, COLOR_BLACK);
-    }
-    drawFillArcMeter(mainCanvas, waterTempAvg, WATER_TEMP_METER_MIN, WATER_TEMP_METER_MAX, 110.0f, COLOR_RED, "Celsius",
-                     "WATER.T", prevWaterTempValue, 1.0f, false, 160, 60, !waterGaugeInitialized, 5.0f,
-                     WATER_TEMP_METER_MIN, &waterTextCache, sensorText(waterTemperatureStatus));
-    drawnWaterStatus = waterTemperatureStatus;
-    waterGaugeInitialized = true;
-    displayCache.waterTempAvg = waterTempAvg;
-  }
-
-  bool warnChanged = false;
-  bool isWarnShowing = drawLowPressureWarning(mainCanvas, warnChanged, pressureChanged);
-  if (warnChanged && !isWarnShowing)
-  {
-    // 警告が消えたら油圧ゲージを再描画して元に戻す
-    bool isUseDecimal = pressureAvg < 9.95F;
-    drawFillArcMeter(mainCanvas, pressureAvg, 0.0f, MAX_OIL_PRESSURE_METER, 8.0f, COLOR_RED, "x100kPa", "OIL.P",
-                     prevPressureValue, 0.5f, isUseDecimal, 0, 60, false, -1.0F, 0.0F, &pressureTextCache,
-                     sensorText(oilPressureStatus));
-  }
-  bool fpsChanged = false;
-#if FPS_DISPLAY_ENABLED
-  // FPS表示が有効な場合のみ描画する
-  fpsChanged = drawFpsOverlay();
-#endif
-  bool racingChanged = drawRacingIndicator(mainCanvas);
-  bool historyChanged = drawLowWarningHistory(mainCanvas);
-
-  const bool pressureRegionChanged = pressureChanged || warnChanged;
-  if (!(oilChanged || pressureRegionChanged || waterChanged || fpsChanged || racingChanged || historyChanged)) return;
-
-  // 接する領域だけを結合し、離れた更新の間にある未変更部分は転送しない。
-  display.startWrite();
-  if (oilChanged && pressureRegionChanged && waterChanged)
-  {
-    transferRegion(0, 0, LCD_WIDTH, LCD_HEIGHT);
-  }
-  else
-  {
-    if (oilChanged) transferRegion(0, 0, LCD_WIDTH, 60);
-    if (pressureRegionChanged && waterChanged)
-      transferRegion(0, 60, LCD_WIDTH, 180);
-    else
-    {
-      if (pressureRegionChanged) transferRegion(0, 60, 160, 180);
-      if (waterChanged) transferRegion(160, 60, 160, 180);
-    }
-  }
-  if (!pressureRegionChanged && (fpsChanged || racingChanged || historyChanged))
-    transferRegion(0, LCD_HEIGHT - 16, 32, fpsChanged ? 16 : 8);
-  finishTransfer();
 }
 
 // ────────────────────── 描画から独立した監視 ──────────────────────
@@ -258,13 +299,18 @@ void updateGaugeMonitoring()
 {
   static float smoothWaterTemp = std::numeric_limits<float>::quiet_NaN();
   static float smoothOilTemp = std::numeric_limits<float>::quiet_NaN();
+  static float smoothTransmissionTemp = std::numeric_limits<float>::quiet_NaN();
   static float smoothOilPressure = std::numeric_limits<float>::quiet_NaN();
   float pressure = std::min(calculateAverage(oilPressureSamples), MAX_OIL_PRESSURE_DISPLAY);
   float water = calculateAverage(waterTemperatureSamples);
   float oil = calculateAverage(oilTemperatureSamples);
+  const float transmission = calculateAverage(transmissionTemperatureSamples);
   bool pressureValid = oilPressureStatus == SensorStatus::Valid && std::isfinite(pressure) && pressure < 11.0F;
   bool waterValid = waterTemperatureStatus == SensorStatus::Valid && std::isfinite(water) && water < 199.0F;
   bool oilValid = oilTemperatureStatus == SensorStatus::Valid && std::isfinite(oil) && oil < 199.0F;
+  const bool transmissionValid =
+      transmissionTemperatureStatus == SensorStatus::Valid && std::isfinite(transmission) && transmission < 199.0F;
+  if (transmissionValid) recordedMaxTransmissionTemp.observe(static_cast<int>(transmission), true);
   recordedMaxOilPressure.observe(pressure, pressureValid);
   recordedMaxWaterTemp.observe(water, waterValid);
   if (oilValid) recordedMaxOilTempTop.observe(static_cast<int>(oil), true);
@@ -284,12 +330,11 @@ void updateGaugeMonitoring()
   monitoredPressure = smooth(pressure, pressureValid, OIL_PRESSURE_SMOOTHING_ALPHA, smoothOilPressure);
   monitoredWaterTemp = smooth(water, waterValid, 0.1F, smoothWaterTemp);
   monitoredOilTemp = smooth(oil, oilValid, 0.1F, smoothOilTemp);
+  monitoredTransmissionTemp = smooth(transmission, transmissionValid, 0.1F, smoothTransmissionTemp);
   updateLowPressureWarning(currentGForce, monitoredPressure, pressureValid);
   risk::history.update(static_cast<uint32_t>(millis()), {monitoredPressure, currentGForce, monitoredOilTemp, pressureValid,
                                                          oilValid, isLowPressureQualified(), currentGCardinalDirection});
 }
-
-void updateGauges() { renderDisplayAndLog(monitoredPressure, monitoredWaterTemp, monitoredOilTemp, recordedMaxOilTempTop); }
 
 // ────────────────────── メニュー画面描画 ──────────────────────
 void drawMenuScreen()
@@ -302,22 +347,12 @@ void drawMenuScreen()
   // フラットデザインの枠を描く
   constexpr uint16_t BORDER_COLOR = rgb565(80, 80, 80);
   // センサー無効時に表示する文字列
-  constexpr char DISABLED_STR[] = "Disabled";
+  [[maybe_unused]] constexpr char DISABLED_STR[] = "Disabled";
   mainCanvas.drawRect(0, 0, LCD_WIDTH, LCD_HEIGHT, BORDER_COLOR);
 
-  // 画面高さに合わせて行間を自動計算し、下にはみ出さないようにする
-  constexpr int MENU_TOP_MARGIN = 20;     // 上端の余白
-  constexpr int MENU_BOTTOM_MARGIN = 40;  // 下端の余白（戻る案内分）
-  // 表示行数を減らして行間を確保
-  // OIL.P WARN の詳細表示を2行で確保するため1行分多く確保
-#if SENSOR_AMBIENT_LIGHT_PRESENT
-  constexpr int MENU_LINES = 7;  // 表示行数
-#else
-  constexpr int MENU_LINES = 5;  // 表示行数
-#endif
-  const int lineHeight = (LCD_HEIGHT - MENU_TOP_MARGIN - MENU_BOTTOM_MARGIN) / MENU_LINES;  // 行間
-
-  int y = MENU_TOP_MARGIN;
+  // 温度3行・油圧・警告2行・照度2行の下に状態と操作案内を置く。
+  constexpr int lineHeight = 24;
+  int y = 3;
   char valStr[8];  // 数値表示用バッファ
 
   // 最高水温を表示
@@ -347,6 +382,19 @@ void drawMenuScreen()
   mainCanvas.drawRightString(valStr, LCD_WIDTH - 10, y);
 #else
   // センサー無効時は Disabled と表示
+  mainCanvas.drawRightString(DISABLED_STR, LCD_WIDTH - 10, y);
+#endif
+
+  y += lineHeight;
+  mainCanvas.setCursor(10, y);
+  mainCanvas.print("T/M.T MAX:");
+#if SENSOR_TRANSMISSION_TEMP_PRESENT
+  if (recordedMaxTransmissionTemp.hasValue())
+    snprintf(valStr, sizeof(valStr), "%6d", recordedMaxTransmissionTemp.value());
+  else
+    snprintf(valStr, sizeof(valStr), "---");
+  mainCanvas.drawRightString(valStr, LCD_WIDTH - 10, y);
+#else
   mainCanvas.drawRightString(DISABLED_STR, LCD_WIDTH - 10, y);
 #endif
 
@@ -427,7 +475,7 @@ void drawMenuScreen()
   mainCanvas.print("LUX LATEST:");
   mainCanvas.drawRightString(DISABLED_STR, LCD_WIDTH - 10, y);
 
-  y += 25;
+  y += lineHeight;
   mainCanvas.setCursor(10, y);
   mainCanvas.print("LUX MEDIAN:");
   mainCanvas.drawRightString(DISABLED_STR, LCD_WIDTH - 10, y);
@@ -441,9 +489,11 @@ void drawMenuScreen()
   mainCanvas.setFont(&fonts::Font0);
   mainCanvas.setTextColor(COLOR_WHITE, COLOR_BLACK);
   mainCanvas.setCursor(10, 199);
-  mainCanvas.printf("OIL.P:%s  OIL.T:%s  WATER.T:%s", sensorText(oilPressureStatus) ? sensorText(oilPressureStatus) : "OK",
+  mainCanvas.printf("OIL.P:%s  OIL.T:%s  WATER.T:%s  T/M.T:%s",
+                    sensorText(oilPressureStatus) ? sensorText(oilPressureStatus) : "OK",
                     sensorText(oilTemperatureStatus) ? sensorText(oilTemperatureStatus) : "OK",
-                    sensorText(waterTemperatureStatus) ? sensorText(waterTemperatureStatus) : "OK");
+                    sensorText(waterTemperatureStatus) ? sensorText(waterTemperatureStatus) : "OK",
+                    sensorText(transmissionTemperatureStatus) ? sensorText(transmissionTemperatureStatus) : "OK");
   mainCanvas.pushSprite(0, 0);
   display.waitDMA();
 }
@@ -465,18 +515,6 @@ void resetGaugeState()
   invalidateLowWarningHistoryIndicator();
   invalidateLowPressureWarning();
   invalidateRacingIndicator();
-  oilBarInitialized = false;
-  pressureTextCache = {};
-  waterTextCache = {};
-  // メニュー画面の残像を防ぐため一度画面をクリアする
-  mainCanvas.fillScreen(COLOR_BLACK);
-  mainCanvas.pushSprite(0, 0);
-  display.waitDMA();
-
-  pressureGaugeInitialized = false;
-  waterGaugeInitialized = false;
-  prevPressureValue = std::numeric_limits<float>::quiet_NaN();
-  prevWaterTempValue = std::numeric_limits<float>::quiet_NaN();
-  displayCache = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN(),
-                  std::numeric_limits<float>::quiet_NaN(), INT16_MIN};
+  // 次のゲージ更新で完成した画面を一度だけ転送する。
+  displayCache = {};
 }

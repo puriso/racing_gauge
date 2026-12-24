@@ -13,10 +13,12 @@ class SensorReference:
         self.correction = f32(f32(settings['supply_v']) /
                               f32(f32(settings['supply_v']) - f32(settings['voltage_drop_v'])))
         self.buffers = {key: [0.0] * settings[size] for key, size in
-                        [('oil_c', 'oil_samples'), ('water_c', 'water_samples'), ('pressure_bar', 'pressure_samples')]}
+                        [('oil_c', 'oil_samples'), ('water_c', 'water_samples'), ('pressure_bar', 'pressure_samples'),
+                         ('transmission_c', 'oil_samples')]}
         self.indices = dict.fromkeys(self.buffers, 0)
-        self.first = {'oil_c': True, 'water_c': True}
-        self.last_temp = {'oil_c': 0, 'water_c': 0}
+        self.first = {'oil_c': True, 'water_c': True, 'transmission_c': True}
+        self.last_temp = 0
+        self.transmission_due = False
         self.adc_reads = [0] * 4
         self.adc_last = [-1] * 4
         self.bus = AdcBusReference(self.adc_reads, self.adc_last)
@@ -29,7 +31,7 @@ class SensorReference:
         self.cardinal = 0
         self.pressure_fault = False
         self.status = {key: 0 if enabled[sensor] else 4 for key, sensor in
-                       [('oil_c', 'oil_temp'), ('water_c', 'water_temp'), ('pressure_bar', 'pressure')]}
+                       [('oil_c', 'oil_temp'), ('water_c', 'water_temp'), ('pressure_bar', 'pressure'), ('transmission_c', 'transmission_temp')]}
 
     def voltage(self, raw):
         return f32(f32(raw * f32(self.settings['adc_full_scale_v'])) / self.settings['adc_max'])
@@ -54,12 +56,12 @@ class SensorReference:
     def read(self, adc, channel):
         value = self.bus.read(adc, channel)
         if value is None:
-            for key, sensor in [('oil_c', 'oil_temp'), ('water_c', 'water_temp'), ('pressure_bar', 'pressure')]:
+            for key, sensor in [('oil_c', 'oil_temp'), ('water_c', 'water_temp'), ('pressure_bar', 'pressure'), ('transmission_c', 'transmission_temp')]:
                 if self.enabled[sensor]:
                     self.status[key] = 2
                     self.buffers[key] = [0.0 if key == 'pressure_bar' else 200.0] * len(self.buffers[key])
-            self.indices['oil_c'] = self.indices['water_c'] = 0
-            self.first = {'oil_c': True, 'water_c': True}
+            self.indices['oil_c'] = self.indices['water_c'] = self.indices['transmission_c'] = 0
+            self.first = {'oil_c': True, 'water_c': True, 'transmission_c': True}
             return None
         voltage = self.voltage(value)
         if channel == self.settings['pressure_channel'] and self.status['pressure_bar'] in (2, 3):
@@ -108,9 +110,16 @@ class SensorReference:
             pressure = self.pressure(voltage) if self.status['pressure_bar'] == 1 and voltage is not None else 0.0
             self.buffers['pressure_bar'][self.indices['pressure_bar']] = pressure
             self.indices['pressure_bar'] = (self.indices['pressure_bar'] + 1) % len(self.buffers['pressure_bar'])
-            for key, sensor, channel in [('water_c', 'water_temp', 'water_channel'), ('oil_c', 'oil_temp', 'oil_channel')]:
-                if now - self.last_temp[key] < self.settings['temp_interval_ms']:
-                    continue
+            elapsed = now - self.last_temp
+            channels = []
+            if elapsed >= self.settings['temp_interval_ms']:
+                self.last_temp = now
+                channels = [('water_c', 'water_temp', 'water_channel'), ('oil_c', 'oil_temp', 'oil_channel')]
+                self.transmission_due = self.enabled['transmission_temp']
+            elif self.transmission_due and elapsed >= self.settings['temp_interval_ms'] // 2:
+                channels = [('transmission_c', 'transmission_temp', 'transmission_channel')]
+                self.transmission_due = False
+            for key, sensor, channel in channels:
                 voltage = self.read(adc, self.settings[channel]) if self.enabled[sensor] else 0.0
                 value = 200.0 if voltage is None else self.temperature(voltage) if self.enabled[sensor] else 0.0
                 if self.enabled[sensor] and voltage is not None:
@@ -126,7 +135,6 @@ class SensorReference:
                 else:
                     self.buffers[key][self.indices[key]] = value
                     self.indices[key] = (self.indices[key] + 1) % len(self.buffers[key])
-                self.last_temp[key] = now
         return self.snapshot()
 
     def snapshot(self):
@@ -136,7 +144,7 @@ class SensorReference:
             for value in values:
                 total = f32(total + value)
             averages[key] = f32(total / len(values))
-        status = [self.status[key] for key in ('oil_c', 'water_c', 'pressure_bar')]
+        status = [self.status[key] for key in ('oil_c', 'water_c', 'pressure_bar', 'transmission_c')]
         if not self.bus.connected:
             status = [2 if value != 4 else 4 for value in status]
         return {**averages, 'status': status, 'g': self.g, 'g_direction': self.direction, 'g_cardinal': self.cardinal, 'pressure_fault': self.pressure_fault,

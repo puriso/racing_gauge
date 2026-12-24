@@ -136,11 +136,11 @@ void updateLowPressureWarning(float gForce, float pressure, bool pressureValid)
 
 bool drawLowPressureWarning(M5Canvas& canvas, bool& stateChanged, bool backgroundChanged)
 {
-  constexpr int GAUGE_X = 0;    // 油圧ゲージの左上X
-  constexpr int GAUGE_Y = 60;   // 油圧ゲージの左上Y
-  constexpr int GAUGE_W = 160;  // ゲージ幅
-  constexpr int GAUGE_H = 170;  // ゲージ高さ
-
+  if (state.isShowing == state.warningHeld && !backgroundChanged)
+  {
+    stateChanged = false;
+    return state.isShowing;
+  }
   canvas.setFont(&fonts::FreeSansBold12pt7b);
   constexpr char WARN_TEXT[] = "LOW";  // 警告文字列
   constexpr int PADDING = 4;           // ボックス余白
@@ -162,8 +162,8 @@ bool drawLowPressureWarning(M5Canvas& canvas, bool& stateChanged, bool backgroun
     int textH = canvas.fontHeight();
     layout.boxW = textW + (PADDING * 2) - 1;
     layout.boxH = textH + (PADDING * 2) - 2;
-    layout.boxX = GAUGE_X + ((GAUGE_W - layout.boxW) / 2 - 8);
-    layout.boxY = GAUGE_Y + ((GAUGE_H - layout.boxH) / 2);
+    layout.boxX = PRESSURE_CENTER_X - layout.boxW / 2;
+    layout.boxY = PRESSURE_CENTER_Y - layout.boxH / 2;
     layout.initialized = true;
   }
 

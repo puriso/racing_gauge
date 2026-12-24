@@ -80,6 +80,8 @@ struct Targets
   float acceleration;
   bool menu;
   int lux = simulator::DEFAULT_AMBIENT_LUX;
+  // 通常は油温より8℃低い合成入力。サーキットは別の上昇波形でA3単独の赤表示も通す。
+  float transmission = oil - 8.0F;
 };
 
 auto isTsukubaScenario() -> bool { return options().scenario == "tsukuba-lap" || options().scenario == "tsukuba-low"; }
@@ -212,6 +214,8 @@ auto sampleCircuit(float progress, float seconds, float pressure) -> Targets
       event ? 0.8F : pressure,
       event ? 2.0F : 0.0F,
       false,
+      simulator::DEFAULT_AMBIENT_LUX,
+      interpolate(84.0F, 134.0F, progress),
   };
 }
 
@@ -517,19 +521,20 @@ auto makeInputs(unsigned int frame, const Targets& target, float seconds) -> Inp
     {
       input.adc = {0, 0, 0, 0};
     }
+    if (seconds >= 20.0F && seconds < 22.0F) input.adc[3] = 1666;
   }
   if (options().scenario == "fault-monitoring")
   {
-    if (seconds >= 15.0F && seconds < 18.0F) input.adc[0] = input.adc[1] = 24;
+    if (seconds >= 15.0F && seconds < 18.0F) input.adc[0] = input.adc[1] = input.adc[3] = 24;
     if (seconds >= 16.0F && seconds < 18.0F) input.adc[2] = 0;
   }
   if (options().scenario == "negative-maxima")
   {
     // 初回正常値の前後に異常を挟み、負の最高値と未取得を区別する。
-    if (seconds < 2.0F) input.adc[0] = input.adc[1] = 0;
+    if (seconds < 2.0F) input.adc[0] = input.adc[1] = input.adc[3] = 0;
     if (seconds >= 12.0F && seconds < 15.0F)
     {
-      input.adc[0] = 24;
+      input.adc[0] = input.adc[3] = 24;
       input.adc[1] = 2047;
     }
   }
@@ -593,7 +598,8 @@ void writeFrameManifest(std::ostream& manifest, unsigned int tick, const Inputs&
   if (options().scenario != "adc-steps")
   {
     manifest << R"(,"target":{"oil_c":)" << target.oil << R"(,"water_c":)" << target.water << R"(,"pressure_bar":)"
-             << target.pressure << R"(,"g":)" << target.acceleration << '}';
+             << target.pressure << R"(,"transmission_c":)" << target.transmission << R"(,"g":)" << target.acceleration
+             << '}';
   }
   manifest << R"(,"screen":)" << static_cast<int>(reviewNavigation.screen());
   if (isTsukubaScenario())
@@ -863,13 +869,13 @@ auto run(bool* running) -> int  // NOLINT(readability-non-const-parameter)
       manifest << R"({"schema_version":3,"scenario":")" << options().scenario << R"(","fps":)" << TICKS_PER_SECOND
                << R"(,"sample_hz":)" << SENSOR_TICKS_PER_SECOND << R"(,"sensors":{"oil_temp":)" << SENSOR_OIL_TEMP_PRESENT
                << R"(,"water_temp":)" << SENSOR_WATER_TEMP_PRESENT << R"(,"pressure":)" << SENSOR_OIL_PRESSURE_PRESENT
-               << R"(,"ambient":)" << SENSOR_AMBIENT_LIGHT_PRESENT << R"(},"settings":{"pressure_alpha":)"
-               << OIL_PRESSURE_SMOOTHING_ALPHA << R"(,"als_interval_ms":)" << ALS_MEASUREMENT_INTERVAL_MS
-               << R"(,"median_size":)" << MEDIAN_BUFFER_SIZE << R"(,"lux_day":)" << static_cast<int>(LUX_THRESHOLD_DAY)
-               << R"(,"lux_dusk":)" << static_cast<int>(LUX_THRESHOLD_DUSK) << R"(,"brightness":[)"
-               << static_cast<int>(BACKLIGHT_DAY) << ',' << static_cast<int>(BACKLIGHT_DUSK) << ','
-               << static_cast<int>(BACKLIGHT_NIGHT) << R"(],"racing_hold_ms":)" << RACING_MODE_START_HOLD_MS
-               << R"(,"racing_duration_ms":)" << RACING_MODE_DURATION_MS << R"(,"racing_g":)"
+               << R"(,"transmission_temp":)" << SENSOR_TRANSMISSION_TEMP_PRESENT << R"(,"ambient":)"
+               << SENSOR_AMBIENT_LIGHT_PRESENT << R"(},"settings":{"pressure_alpha":)" << OIL_PRESSURE_SMOOTHING_ALPHA
+               << R"(,"als_interval_ms":)" << ALS_MEASUREMENT_INTERVAL_MS << R"(,"median_size":)" << MEDIAN_BUFFER_SIZE
+               << R"(,"lux_day":)" << static_cast<int>(LUX_THRESHOLD_DAY) << R"(,"lux_dusk":)"
+               << static_cast<int>(LUX_THRESHOLD_DUSK) << R"(,"brightness":[)" << static_cast<int>(BACKLIGHT_DAY) << ','
+               << static_cast<int>(BACKLIGHT_DUSK) << ',' << static_cast<int>(BACKLIGHT_NIGHT) << R"(],"racing_hold_ms":)"
+               << RACING_MODE_START_HOLD_MS << R"(,"racing_duration_ms":)" << RACING_MODE_DURATION_MS << R"(,"racing_g":)"
                << RACING_MODE_START_THRESHOLD_G << R"(},"sensor_settings":)";
       writeSensorSettings(manifest);
       manifest << R"(,"startup_error_title":")" << ADC_INIT_ERROR_TITLE << R"(","startup_error_hint":")"
