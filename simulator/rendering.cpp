@@ -44,18 +44,22 @@ static void writeMaximum(std::ostream& output, const RecordedMaximum<T>& maximum
 void writeDisplayTelemetry(std::ostream& output)
 {
   output << R"({"oil_c":)";
-  writeRenderedValue(output, displayCache.oilTemp);
+  writeRenderedValue(output, displayCache.oil.value);
   output << R"(,"water_c":)";
-  writeRenderedValue(output, displayCache.waterTempAvg);
+  writeRenderedValue(output, displayCache.water.value);
   output << R"(,"pressure_bar":)";
   writeRenderedValue(output, displayCache.pressureAvg);
-  output << R"(,"monitor":[)" << monitoredOilTemp << ',' << monitoredWaterTemp << ',' << monitoredPressure
-         << R"(],"maxima":[)";
+  output << R"(,"transmission_c":)";
+  writeRenderedValue(output, displayCache.transmission.value);
+  output << R"(,"monitor":[)" << monitoredOilTemp << ',' << monitoredWaterTemp << ',' << monitoredPressure << ','
+         << monitoredTransmissionTemp << R"(],"maxima":[)";
   writeMaximum(output, recordedMaxOilTempTop);
   output << ',';
   writeMaximum(output, recordedMaxWaterTemp);
   output << ',';
   writeMaximum(output, recordedMaxOilPressure);
+  output << ',';
+  writeMaximum(output, recordedMaxTransmissionTemp);
   output << ']';
   output << R"(,"brightness_mode":)" << static_cast<int>(currentBrightnessMode) << R"(,"brightness_pwm":)"
          << static_cast<int>(display.getBrightness()) << R"(,"lux_sample":)" << latestLux << R"(,"lux_median":)"
@@ -73,16 +77,17 @@ void writeSensorSettings(std::ostream& output)
          << R"(,"oil_samples":)" << OIL_TEMP_SAMPLE_SIZE << R"(,"water_samples":)" << WATER_TEMP_SAMPLE_SIZE
          << R"(,"oil_channel":)" << static_cast<int>(ADC_CH_OIL_TEMP) << R"(,"water_channel":)"
          << static_cast<int>(ADC_CH_WATER_TEMP) << R"(,"pressure_channel":)" << static_cast<int>(ADC_CH_OIL_PRESSURE)
-         << '}';
+         << R"(,"transmission_channel":)" << static_cast<int>(ADC_CH_TRANSMISSION_TEMP) << '}';
 }
 
 void writeSensorTelemetry(std::ostream& output)
 {
   output << R"({"oil_c":)" << calculateAverage(oilTemperatureSamples) << R"(,"water_c":)"
          << calculateAverage(waterTemperatureSamples) << R"(,"pressure_bar":)" << calculateAverage(oilPressureSamples)
-         << R"(,"status":[)" << static_cast<int>(oilTemperatureStatus) << ',' << static_cast<int>(waterTemperatureStatus)
-         << ',' << static_cast<int>(oilPressureStatus) << ']' << R"(,"pressure_fault":)" << oilPressureOverVoltage
-         << R"(,"adc_reads":[)";
+         << R"(,"transmission_c":)" << calculateAverage(transmissionTemperatureSamples) << R"(,"status":[)"
+         << static_cast<int>(oilTemperatureStatus) << ',' << static_cast<int>(waterTemperatureStatus) << ','
+         << static_cast<int>(oilPressureStatus) << ',' << static_cast<int>(transmissionTemperatureStatus) << ']'
+         << R"(,"pressure_fault":)" << oilPressureOverVoltage << R"(,"adc_reads":[)";
   for (size_t channel = 0; channel < simulator::ADC_CHANNEL_COUNT; ++channel)
   {
     if (channel != 0)

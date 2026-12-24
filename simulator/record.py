@@ -7,7 +7,6 @@ import json
 import math
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -113,7 +112,7 @@ SCENARIOS = {
     },
     "adc-steps": {
         "title": "生ADCを1カウントずつ増減", "group": "raw",
-        "description": "CH0・CH1・CH2を温度から逆算せず直接0→2047→0へ毎フレーム1カウントずつ増減。専用の保持処理は設けず、本番の取得周期・変換・平均化をそのまま確認",
+        "description": "CH0〜CH3を温度から逆算せず直接0→2047→0へ毎フレーム1カウントずつ増減。専用の保持処理は設けず、本番の取得周期・変換・平均化をそのまま確認",
         "seconds": 173, "snapshots": [0, 2, 2.041, 3, 6, 12, 25, 41, 52, 68, 70, 87.291, 87.333, 120, 160, 172.583, 173],
     },
     "circuit": {
@@ -133,8 +132,8 @@ SCENARIOS = {
     },
     "raw-faults": {
         "title": "生ADCの0・上限・過電圧と復帰", "group": "raw",
-        "description": "油温CH0=0、水温CH1=2047、油圧CH2=1633、全ADC=0を順に入力。変換・取得周期・異常判定・回復を本番処理で確認",
-        "seconds": 24, "snapshots": [0, 0.6, 4, 4.6, 6.6, 8.6, 12, 13, 16.6, 18.6, 24],
+        "description": "油温CH0=0、水温CH1=2047、油圧CH2=1633、全ADC=0、ミッション油温CH3=1666を順に入力。変換・取得周期・異常判定・回復を本番処理で確認",
+        "seconds": 24, "snapshots": [0, 0.6, 4, 4.6, 6.6, 8.6, 12, 13, 16.6, 18.6, 20.6, 22.6, 24],
     },
     "ramp": {
         "title": "温度の上昇→保持→下降", "group": "temperature",
@@ -249,13 +248,19 @@ def validate_inputs(metadata):
             raise RuntimeError("始動時の70℃入力がありません")
     if scenario == 'raw-faults':
         at = lambda time_ms: metadata['frames'][frame_at_or_after(time_ms)]
-        for time, channel, count in [(4000, 0, 0), (8000, 1, 2047), (12000, 2, 1633)]:
+        for time, channel, count in [(4000, 0, 0), (8000, 1, 2047), (12000, 2, 1633), (20000, 3, 1666)]:
             if at(time)['raw']['adc'][channel] != count:
                 raise RuntimeError(f'生ADCの異常刺激が不正です: {at(time)}')
         if (at(4600)['sensor']['oil_c'] != 200 or at(8600)['sensor']['water_c'] != 200
                 or not at(12000)['sensor']['pressure_fault'] or at(14000)['sensor']['pressure_fault']
                 or at(16000)['raw']['adc'] != [0, 0, 0, 0]):
             raise RuntimeError('ADCからの温度異常・油圧過電圧・解除を検出できていません')
+        if metadata['sensors']['transmission_temp']:
+            fault, restored = at(21000), at(23000)
+            if (fault['sensor']['status'] != [1, 1, 1, 3] or restored['sensor']['status'] != [1] * 4
+                    or fault['actual']['maxima'][3] != at(19000)['actual']['maxima'][3]
+                    or not 90 < restored['actual']['transmission_c'] < 94):
+                raise RuntimeError('ミッション油温の単独異常・最高値保持・復帰が不正です')
     if scenario == 'circuit':
         at = lambda time_ms: metadata['frames'][frame_at_or_after(time_ms)]
         for time, direction in [(4000, 'Front'), (8000, 'Right'), (18100, 'FL'), (22000, 'Left')]:
@@ -337,7 +342,7 @@ def validate_monitoring(metadata):
             if not any(sample[4] & 16 for sample in metadata['risk_window']):
                 raise RuntimeError('通信異常区間が欠損として残っていません')
     if name == 'negative-maxima':
-        if at(0)['actual']['maxima'] != [None, None, None] or at(1.5)['actual']['maxima'][:2] != [None, None]:
+        if at(0)['actual']['maxima'] != [None] * 4 or at(1.5)['actual']['maxima'][:2] != [None, None]:
             raise RuntimeError('温度の未取得・起動時異常を0度として記録しています')
         if not all(value < 0 for value in at(3)['actual']['maxima'][:2]):
             raise RuntimeError('初回の負温度を最高値へ記録できていません')
@@ -355,27 +360,54 @@ def validate_monitoring(metadata):
             raise RuntimeError('詳細画面中にRモードが再開しています')
         if not at(7)['actual']['warning_history'] or at(11)['actual']['low_event']['duration_s'] < 2.5:
             raise RuntimeError('詳細画面中のLOWを履歴へ記録できていません')
-        if not all(value > minimum for value, minimum in zip(at(11)['actual']['maxima'], [140, 118, 7.9])):
+        if not all(value > minimum for value, minimum in zip(at(11)['actual']['maxima'], [140, 118, 7.9, 134])):
             raise RuntimeError('詳細画面中の温度・油圧ピークを記録できていません')
         if not at(12.25)['r_visible'] or at(12)['actual']['warning_history']:
             raise RuntimeError('高Gからの画面復帰でR再表示・W消去が不正です')
-        if at(17)['sensor']['status'] != [2, 2, 2] or at(17)['actual']['maxima'] != at(16)['actual']['maxima']:
+        if at(17)['sensor']['status'] != [2] * 4 or at(17)['actual']['maxima'] != at(16)['actual']['maxima']:
             raise RuntimeError('短い通信異常の即時反映・最高値保持が不正です')
-        if at(19)['sensor']['status'] != [1, 1, 1]:
+        if at(19)['sensor']['status'] != [1] * 4:
             raise RuntimeError('通信復帰後の正常取得が不足しています')
     if name == 'fault-monitoring':
-        if at(4)['sensor']['status'] != [2, 2, 2] or any(frame['actual']['warning_history'] for frame in frames[:11 * FRAME_RATE]):
+        if at(4)['sensor']['status'] != [2] * 4 or any(frame['actual']['warning_history'] for frame in frames[:11 * FRAME_RATE]):
             raise RuntimeError('通信異常を0barとしてLOWを誤検知しています')
         if at(14)['sensor']['status'][2] != 1 or not at(14)['low_visible']:
             raise RuntimeError('正常な0barのLOWが成立していません')
-        if at(16)['sensor']['status'] != [3, 3, 3] or at(19)['sensor']['status'] != [1, 1, 1]:
+        if at(16)['sensor']['status'] != [3] * 4 or at(19)['sensor']['status'] != [1] * 4:
             raise RuntimeError('信号異常・復帰の区別が不正です')
+
+
+def check_temperature_bars(image, frame):
+    # 各段の下端を横断し、目盛以外の全画素で長さ・赤表示・解除・はみ出しを検証する。
+    for key, channel, y, alert in [('water_c', 1, 70, 110), ('oil_c', 0, 150, 120), ('transmission_c', 3, 230, 120)]:
+        value = frame['actual'][key] if frame['sensor']['status'][channel] == 1 else 0
+        width = min(108, max(0, math.floor((value - 80) * 108 / 50 + 0.5)))
+        for dx, (r, g, b) in enumerate(image.crop((203, y, 312, y + 1)).getdata()):
+            if dx == 43:
+                continue  # 100℃の目盛
+            active = r > 180
+            if active != (dx < width) or (active and (g < 80 and b < 80) != (value >= alert)):
+                raise RuntimeError(f'温度バーの長さ・色が不正です: {key}, {frame["time_ms"]}ms, {value}℃, x={dx}')
+
+
+def check_pressure_arc(image, frame):
+    # 部分描画と転送が同時に欠けても検知できるよう、弧の中心線を独立に検査する。
+    pressure = frame['actual']['pressure_bar']
+    for step in range(1, 100):
+        bar = step / 10
+        if abs(pressure - bar) < 0.08:
+            continue  # 弧の境界での整数画素への丸めを許容
+        angle = math.radians(90 + 27 * bar)
+        pixel = (94 + round(82 * math.cos(angle)), 105 + round(82 * math.sin(angle)))
+        red, green, _ = image.getpixel(pixel)
+        if (red > 200) != (bar < pressure) or (red > 200 and green < 80) != (bar < pressure and pressure >= 8):
+            raise RuntimeError(f'油圧の弧の長さ・色が不正です: {frame["time_ms"]}ms, {pressure}bar, {pixel}')
 
 
 def warning_visible(image):
     # 通常の赤い目盛りを避け、LOW ボックス中央の赤背景を検出する。
     return sum(red > 180 and green < 80 and blue < 80
-               for red, green, blue in image.crop((40, 130, 103, 159)).getdata()) > 100
+               for red, green, blue in image.crop((63, 91, 126, 120)).getdata()) > 100
 
 
 def setup_error_visible(image):
@@ -429,17 +461,12 @@ def convert_and_check(directory):
             check_expectations(frame)
             if not frame["menu"] and frame["r_visible"] != frame["racing"]:
                 raise RuntimeError(f"Rモードと実際のR表示が一致しません: {frame}")
-            # 130℃を超えた油温バーが右側の数値領域へはみ出さないことを確認する。
-            if metadata["scenario"] in ("ramp", "cooldown") and metadata["sensors"]["oil_temp"]:
-                if any(red > 180 and green < 80 and blue < 80
-                       for red, green, blue in image.crop((231, 16, 237, 34)).getdata()):
-                    raise RuntimeError(f"油温バーが数値領域へはみ出しています: {frames[index]}")
-                checkpoints = ({0: False, 92000: True, 100000: True, 190000: False} if metadata["scenario"] == "ramp"
-                               else {0: False, 2000: True, 50000: False, 100000: False})
-                red_bar = any(red > 180 and green < 80 and blue < 80
-                              for red, green, blue in image.crop((20, 16, 230, 34)).getdata())
-                if frame["time_ms"] in checkpoints and red_bar != checkpoints[frame["time_ms"]]:
-                    raise RuntimeError(f"昇温・降温時の油温バーの赤色と解除が不正です: {frame}")
+            if not frame["menu"] and not frame["setup_error"]:
+                check_temperature_bars(image, frame)
+                if metadata["scenario"] == "pressure-sweep":
+                    check_pressure_arc(image, frame)
+                if image.crop((170, 108, 184, 130)).getbbox() is not None:
+                    raise RuntimeError(f"油圧の弧が10barの終点を越えています: {source}")
             if metadata["scenario"] == "warnings" and metadata["sensors"]["pressure"]:
                 visible = warning_visible(image)
                 time = frames[index]["time_ms"]
@@ -508,8 +535,8 @@ def encode(directory):
 def write_report(output, scenarios, suite='standard'):
     columns = ['time_ms', 'sample_time_ms', 'sample_index', 'setup_error', 'g', 'lux', 'low_visible', 'r_visible', 'w_visible', 'adc', 'imu', 'pressure_bar',
                'low_event', 'expected_low_event', 'warning_state', 'adc_fault', 'adc_connected', 'adc_begin_calls', 'adc_wait_ms', 'adc_reads', 'adc_last',
-               'case_label', 'input_temperature_c', 'input_temperature_abnormal', 'actual_oil_c', 'actual_water_c',
-               'expected_pressure_bar', 'expected_oil_c', 'expected_water_c', 'brightness_mode',
+               'case_label', 'input_temperature_c', 'input_temperature_abnormal', 'actual_oil_c', 'actual_water_c', 'actual_transmission_c',
+               'expected_pressure_bar', 'expected_oil_c', 'expected_water_c', 'expected_transmission_c', 'brightness_mode',
                'brightness_pwm', 'lux_sample', 'lux_median', 'expected_brightness_pwm', 'sensor_status', 'maxima', 'expected_maxima', 'risk', 'screen', 'track']
     data = []
     for name in scenarios:
@@ -523,14 +550,15 @@ def write_report(output, scenarios, suite='standard'):
             values.update({key: frame['sensor'][key] for key in ('adc_connected', 'adc_begin_calls', 'adc_wait_ms', 'adc_reads', 'adc_last')})
             values.update(adc=frame['raw']['adc'], imu=frame['raw']['imu'],
                           pressure_bar=round(frame['sensor']['pressure_bar'], 4))
-            values.update({f'expected_{key}': frame['expected'][key] for key in ('oil_c', 'water_c', 'pressure_bar')})
+            values.update({f'expected_{key}': frame['expected'][key] for key in ('oil_c', 'water_c', 'pressure_bar', 'transmission_c')})
             values.update({key: frame['actual'][key] for key in ('brightness_mode', 'brightness_pwm', 'lux_sample', 'lux_median')})
             values['low_event'] = [round(frame['actual']['low_event'][key], 4) for key in ('g', 'pressure_bar', 'duration_s')] + [frame['actual']['low_event']['direction']]
             values['expected_low_event'] = [round(frame['expected']['low_event'][key], 4) for key in ('g', 'pressure_bar', 'duration_s')] + [frame['expected']['low_event']['direction']]
             values['warning_state'] = frame['expected']['warning_state']
             values.update(case_label=frame.get('case_label', ''), input_temperature_c=frame.get('input_temperature_c'),
                           input_temperature_abnormal=frame.get('input_temperature_abnormal'),
-                          actual_oil_c=frame['actual']['oil_c'], actual_water_c=frame['actual']['water_c'])
+                          actual_oil_c=frame['actual']['oil_c'], actual_water_c=frame['actual']['water_c'],
+                          actual_transmission_c=frame['actual']['transmission_c'])
             values.update(sensor_status=frame['sensor']['status'], maxima=frame['actual']['maxima'], expected_maxima=frame['expected']['maxima'])
             values['expected_brightness_pwm'] = frame['expected']['brightness_pwm']
             frames.append([values[key] for key in columns])
@@ -544,25 +572,7 @@ def write_report(output, scenarios, suite='standard'):
              '実測ログではありません。注目する一周は60〜140秒、完成グラフは168秒です。' if suite == 'tsukuba' else
              '通常動作・境界・異常入力・高Gの代表点・警告を確認します。筑波の走行ケースは専用ページへ分離しています。')
     template = template.replace('@@SUITE@@', suite).replace('@@REPORT_TITLE@@', title).replace('@@REPORT_INTRO@@', intro)
-    if suite == 'tsukuba':
-        template = template.replace('href="spot-checks.json"', 'href="tsukuba-spot-checks.json"')
     (output / page).write_text(template.replace("@@SCENARIOS@@", payload).replace("@@SPOT_CHECKS@@", (output / "spot-checks.json").read_text().replace("<", "\\u003c")), encoding="utf-8")
-
-
-def export_preview(output, scenarios):
-    # 公開用には動画と代表画像だけを含め、全PNGはActionsの成果物へ残す。
-    preview = output / "public"
-    preview.mkdir()
-    for name in ('index.html', 'tsukuba.html'):
-        if (output / name).exists():
-            shutil.copyfile(output / name, preview / name)
-            checks = 'tsukuba-spot-checks.json' if name == 'tsukuba.html' else 'spot-checks.json'
-            shutil.copyfile(output / 'spot-checks.json', preview / checks)
-    for scenario in scenarios:
-        destination = preview / scenario
-        destination.mkdir()
-        for name in ("recording.mp4", "contact-sheet.png", "poster.png", "inputs.json"):
-            shutil.copyfile(output / scenario / name, destination / name)
 
 
 def main():
@@ -599,7 +609,6 @@ def main():
         write_report(output, standard, 'standard')
     if tsukuba:
         write_report(output, tsukuba, 'tsukuba')
-    export_preview(output, scenarios)
     print(f"録画とレポート: {output / ('index.html' if standard else 'tsukuba.html')}")
 
 

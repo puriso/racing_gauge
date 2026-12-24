@@ -29,8 +29,8 @@ static void printSensorDebugInfo()
   float water = calculateAverage(waterTemperatureSamples);
   float oil = calculateAverage(oilTemperatureSamples);
   // 水平Gと各センサー値をシリアルに表示
-  Serial.printf("G: %.2f%s, Oil.P: %.2f bar, Water.T: %.1f C, Oil.T: %.1f C\n", currentGForce, currentGDirection, pressure,
-                water, oil);
+  Serial.printf("G: %.2f%s, Oil.P: %.2f bar, Water.T: %.1f C, Oil.T: %.1f C, T/M.T: %.1f C\n", currentGForce,
+                currentGDirection, pressure, water, oil, calculateAverage(transmissionTemperatureSamples));
 }
 
 // ────────────────────── setup() ──────────────────────

@@ -10,10 +10,10 @@ class ReferenceTest(unittest.TestCase):
         self.reference = Reference(
             dict(median_size=6, als_interval_ms=8000, lux_day=15, lux_dusk=10, brightness=[255, 200, 60],
                  pressure_alpha=0.3, racing_g=1.0, racing_hold_ms=100, racing_duration_ms=180000),
-            dict(oil_temp=1, water_temp=1, pressure=1, ambient=1))
+            dict(oil_temp=1, water_temp=1, pressure=1, transmission_temp=1, ambient=1))
 
     def sample(self, time, **values):
-        return self.reference.step(dict(time_ms=time, oil_c=100, water_c=95, pressure_bar=5,
+        return self.reference.step(dict(time_ms=time, oil_c=100, water_c=95, pressure_bar=5, transmission_c=88,
                                         g=0, menu=False, lux=100) | values)
 
     def test_known_step_response(self):
@@ -29,17 +29,17 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(result['oil_c'], 0)
         self.assertEqual(result['water_c'], 0)
         self.assertEqual(result['pressure_bar'], 0)
-        self.assertEqual(result['maxima'], [100, 95, 5])
+        self.assertEqual(result['maxima'], [100, 95, 5, 88])
         recovered = self.sample(33)
-        self.assertEqual(recovered['monitor'], [100, 95, 5])
+        self.assertEqual(recovered['monitor'], [100, 95, 5, 88])
 
     def test_initial_invalid_values_leave_maxima_unmeasured(self):
-        pending = self.sample(0, status=[0, 0, 0])
-        self.assertEqual(pending['maxima'], [None, None, None])
-        invalid = self.sample(1000, oil_c=200, water_c=200, status=[3, 3, 2])
-        self.assertEqual(invalid['maxima'], [None, None, None])
-        first = self.sample(1500, oil_c=-15, water_c=-18, status=[1, 1, 1])
-        self.assertEqual(first['maxima'], [-15, -18, 5])
+        pending = self.sample(0, status=[0] * 4)
+        self.assertEqual(pending['maxima'], [None] * 4)
+        invalid = self.sample(1000, oil_c=200, water_c=200, status=[3, 3, 2, 3])
+        self.assertEqual(invalid['maxima'], [None] * 4)
+        first = self.sample(1500, oil_c=-15, water_c=-18, status=[1, 1, 1, 1])
+        self.assertEqual(first['maxima'], [-15, -18, 5, 88])
 
     def test_negative_maxima_survive_faults_and_cross_zero(self):
         self.sample(0, oil_c=-15, water_c=-18)
@@ -47,7 +47,7 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(warmer['maxima'][:2], [-8, -12])
         colder = self.sample(1500, oil_c=-19, water_c=-20)
         self.assertEqual(colder['maxima'][:2], [-8, -12])
-        failed = self.sample(2000, oil_c=200, water_c=200, status=[3, 3, 1])
+        failed = self.sample(2000, oil_c=200, water_c=200, status=[3, 3, 1, 3])
         self.assertEqual(failed['maxima'][:2], [-8, -12])
         zero = self.sample(2500, oil_c=0, water_c=0)
         self.assertEqual(zero['maxima'][:2], [0, 0])
@@ -103,18 +103,18 @@ class ReferenceTest(unittest.TestCase):
         self.assertFalse(pending['racing'])
         self.assertFalse(qualified['low'])
         self.assertTrue(qualified['warning_history'])
-        self.assertEqual(qualified['maxima'], [140, 120, 1])
+        self.assertEqual(qualified['maxima'], [140, 120, 1, 88])
         ended = self.sample(2000, menu=True)
         self.assertEqual(ended['low_event']['duration_s'], 1)
-        self.assertEqual(ended['maxima'], [140, 120, 5])
+        self.assertEqual(ended['maxima'], [140, 120, 5, 88])
 
     def test_communication_failure_does_not_qualify_low(self):
-        self.sample(1000, g=2, pressure_bar=0, status=[2, 2, 2])
-        failed = self.sample(2000, g=2, pressure_bar=0, status=[2, 2, 2])
+        self.sample(1000, g=2, pressure_bar=0, status=[2, 2, 2, 2])
+        failed = self.sample(2000, g=2, pressure_bar=0, status=[2, 2, 2, 2])
         self.assertFalse(failed['low'])
         self.assertFalse(failed['warning_history'])
-        self.sample(3000, g=2, pressure_bar=0, status=[1, 1, 1])
-        self.assertTrue(self.sample(3500, g=2, pressure_bar=0, status=[1, 1, 1])['low'])
+        self.sample(3000, g=2, pressure_bar=0, status=[1, 1, 1, 1])
+        self.assertTrue(self.sample(3500, g=2, pressure_bar=0, status=[1, 1, 1, 1])['low'])
 
     def test_setup_error_does_not_render_or_start_warning_timers(self):
         initial = self.sample(0, setup_error=True, g=2, pressure_bar=1, oil_c=200)

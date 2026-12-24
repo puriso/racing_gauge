@@ -10,8 +10,8 @@ from timing import frame_time_ms
 SETTINGS = dict(adc_full_scale_v=6.144, adc_max=2047, supply_v=5, voltage_drop_v=0.137,
                 thermistor_r25=10000, thermistor_beta=3380, reference_k=298.16, series_resistance=10000,
                 temp_interval_ms=500, pressure_samples=5, oil_samples=2, water_samples=2,
-                oil_channel=0, water_channel=1, pressure_channel=2)
-ENABLED = dict(oil_temp=1, water_temp=1, pressure=1, ambient=1)
+                oil_channel=0, water_channel=1, pressure_channel=2, transmission_channel=3)
+ENABLED = dict(oil_temp=1, water_temp=1, pressure=1, transmission_temp=1, ambient=1)
 
 
 def fixture(scenario):

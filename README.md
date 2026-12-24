@@ -2,33 +2,21 @@
 
 [![PlatformIO Build](https://github.com/puriso/racing_gauge/actions/workflows/pio-build.yml/badge.svg?branch=main)](https://github.com/puriso/racing_gauge/actions/workflows/pio-build.yml)
 
-**油圧・水温・油温を、ひとつの画面で。** M5Stack CoreS3とADS1015を使用した、車載用デジタルメーターです。
+**油圧・水温・油温・ミッション油温を、ひとつの画面で。** M5Stack CoreS3とADS1015を使用した、車載用デジタルメーターです。
 アナログ風ゲージ、低油圧警告、最高値の確認を備え、走行中の状態把握を補助します。
 
 A digital oil-pressure and temperature dashboard for M5Stack CoreS3 + ADS1015. [English quick start](#english-quick-start)
 
-[等速の動作確認ページを開く](https://puriso.github.io/racing_gauge/)
+[SDL Visual Recording の実行一覧](https://github.com/puriso/racing_gauge/actions/workflows/visual-simulator.yml)から対象コミットを選び、**Artifacts** を開いてください。保存期間は14日です。
 
-油圧3〜6barの連続変動、2.0Gでの油圧急落、Rモードの保持・解除、温度の上昇・下降を、
-PRごとの等速動画で確認できます。[シミュレーターと録画の使い方](simulator/README.md)。
-生ADCカウント・IMU各軸・照度を本番のセンサー処理へ渡し、変換・補正・取得周期・平均化から表示まで確認します。
-シミュレーターは取得60Hz・描画24FPS・1.0倍速です。
-通常27ケースと筑波専用2ケースを、別のCIジョブ・確認ページへ分けています。各PRコメントに両方のURLを掲載します。
-高Gの代表点、筑波想定の連続走行、生ADCの1カウント往復、信号断線、温度境界と正常復帰も確認できます。
-
-ADC通信異常への対応（[#381](https://github.com/puriso/racing_gauge/pull/381)）はmainへ取り込み済みです。
-[通信異常の動画](https://puriso.github.io/racing_gauge/previews/pr-381/18b5be26fc6a439f017c427d5edc0458e796d3e2/#adc-communication)と[起動時未接続の動画](https://puriso.github.io/racing_gauge/previews/pr-381/18b5be26fc6a439f017c427d5edc0458e796d3e2/#adc-startup)で、5msの変換期限・1秒間隔の再接続・正常復帰を確認できます。
-
-現在レビュー中の変更には、専用の確認ページがあります。mainへ取り込まれた機能とは区別してください。
-
-| PR | 追加内容と確認ページ |
+| アーティファクト | 内容 |
 | --- | --- |
-| [#380](https://github.com/puriso/racing_gauge/pull/380) | LOWの再発・保持を修正し、発生履歴Wを左下に保持。詳細画面から戻るとWを消去。[W履歴の動画](https://puriso.github.io/racing_gauge/previews/pr-380/5139c7b3f342fad1ef6a116c73d7f90c1f6d7ccf/#warning-history) |
+| `visual-gif-standard` / `visual-gif-tsukuba` | サーキット走行 / 筑波走行の等速GIF |
+| `visual-report-standard` / `visual-report-tsukuba` | MP4と確認ページ。ZIPを展開して `index.html` / `tsukuba.html` を開く |
+| `visual-simulator-standard` / `visual-simulator-tsukuba` | 全PNG、入力ログと確認ページを含む一式 |
 
-[Real-time visual review](https://puriso.github.io/racing_gauge/): continuous pressure changes, circuit pressure drops,
-racing-mode transitions, and heating/cooling scenarios. All videos play at normal speed.
-
-<img src="https://github.com/user-attachments/assets/d3a8bfdc-0bba-4519-b64a-f31a1ec9a9f4" alt="Racing Gaugeの表示例" width="640">
+[シミュレーター](simulator/README.md)は通常27ケースと筑波専用2ケースで、生ADC・IMU・照度の入力から本番の描画まで確認します。
+取得は60Hz、録画は24FPS・等速です。手動で1ケースを指定すると、そのケースのGIFを生成します。
 
 [機能](#機能) · [セットアップ](#セットアップ) · [配線](#ハードウェアと配線) · [設定](#設定) · [開発・検証](#開発と検証)
 
@@ -37,10 +25,11 @@ racing-mode transitions, and heating/cooling scenarios. All videos play at norma
 | 表示 | 内容 | 初期設定の目盛・しきい値 |
 | --- | --- | --- |
 | 油圧 | アナログ風ゲージと数値 | 0–10 bar、8 bar以上で赤色 |
-| 水温 | アナログ風ゲージと数値 | 85–115°C、110°C以上で赤色 |
-| 油温 | 画面上部のバーと数値 | 80–130°C、120°C以上で赤色 |
+| 水温 | 右上 `WATER.T`、数値・最高値・下バー | 80–130°C、110°C以上で赤色 |
+| エンジン油温 | 右中 `OIL.T`、数値・最高値・下バー | 80–130°C、120°C以上で赤色 |
+| ミッション油温 | 右下 `T/M.T`、数値・最高値・下バー | 80–130°C、120°C以上で赤色（暫定値） |
 | 危険場面グラフ | 最悪点を中央に前後60秒の油圧・G・油温、発生からの経過時間 | 最初のタップで表示、右上DETAILから従来の詳細へ |
-| 詳細画面 | 最高油圧・最高水温・最高油温、直近の低油圧イベント、照度 | タップでメーターへ戻る |
+| 詳細画面 | 最高油圧・各温度の最高値、直近の低油圧イベント、照度 | タップでメーターへ戻る |
 
 - **低油圧警告**：水平Gが1.0 Gを超え、表示用の油圧が3.0 bar以下の状態が500ms継続すると、`LOW`を表示します。警告条件の最終検知から3秒間の表示保持を設けています。
 - **レーシングモード**：水平Gが1.0 G以上の状態が100ms継続すると、3分間、輝度を最大にして`R`を表示します。
@@ -103,6 +92,7 @@ Windowsでは`COM11`、Linuxでは`/dev/ttyACM0`など、環境に合ったポ�
 | 油温 | Defi PDF00903S / NTC抵抗式 | ADS1015 A0 / CH0 |
 | 水温 | Defi PDF00903S / NTC抵抗式 | ADS1015 A1 / CH1 |
 | 油圧 | Defi PDF00703S / 電圧出力式 | ADS1015 A2 / CH2 |
+| ミッション油温 | 油温と同じNTC・独立した分圧回路 | ADS1015 A3 / CH3 |
 | 外部I²C SDA | CoreS3 GPIO9 | ADS1015 SDAとのレベル整合が必要 |
 | 外部I²C SCL | CoreS3 GPIO8 | ADS1015 SCLとのレベル整合が必要 |
 
@@ -134,11 +124,13 @@ flowchart LR
     SUPPLY --> ADC
     SUPPLY --> RP_OIL --> OIL_NODE --> OIL_NTC --> GND
     SUPPLY --> RP_WATER --> WATER_NODE --> WATER_NTC --> GND
+    SUPPLY --> RP_TM["10kΩ固定抵抗"] --> TM_NODE(("ミッション油温分圧点")) --> TM_NTC["ミッション油温NTC"] --> GND
     SUPPLY --> PRESSURE
     PRESSURE --> GND
     OIL_NODE -->|"A0 / CH0"| ADC
     WATER_NODE -->|"A1 / CH1"| ADC
     PRESSURE -->|"A2 / CH2"| ADC
+    TM_NODE -->|"A3 / CH3"| ADC
     CORE --- GND
     ADC --- GND
 ```
@@ -184,6 +176,8 @@ DinBaseは別の充電ICも搭載するため、底座を含むすべての充�
 | `SENSOR_OIL_PRESSURE_PRESENT` | `1` | 油圧センサーの使用 |
 | `SENSOR_WATER_TEMP_PRESENT` | `1` | 水温センサーの使用 |
 | `SENSOR_OIL_TEMP_PRESENT` | `1` | 油温センサーの使用 |
+| `SENSOR_TRANSMISSION_TEMP_PRESENT` | `1` | A3のミッション油温。未配線の場合は `0` に設定 |
+| `WATER_TEMP_ALERT` / `OIL_TEMP_ALERT` / `TRANSMISSION_TEMP_ALERT` | `110` / `120` / `120` | 赤表示の開始温度（℃）。ミッション油温は車両に合わせて調整 |
 | `SENSOR_AMBIENT_LIGHT_PRESENT` | `1` | 周囲光センサーによる自動調光 |
 | `DEBUG_MODE_ENABLED` | `0` | シリアルへのセンサー値・FPS出力 |
 | `FPS_DISPLAY_ENABLED` | `0` | 画面上のFPS表示 |
@@ -192,13 +186,14 @@ DinBaseは別の充電ICも搭載するため、底座を含むすべての充�
 | `WATER_TEMP_SAMPLE_SIZE` / `OIL_TEMP_SAMPLE_SIZE` | `2` | 温度の平均サンプル数 |
 
 油圧は各フレームで取得し、直近5サンプルの平均に平滑化を適用します。
-水温・油温はそれぞれ500msごとに取得し、直近2サンプル、約1秒分を平均してから表示を平滑化します。
-温度平均は新しいサンプルが入る500msごとに更新されます。
+水温・エンジン油温・ミッション油温はそれぞれ500msごとに取得し、直近2サンプル、約1秒分を平均してから表示を平滑化します。
+A3は水温・エンジン油温から約250msずらし、同じフレームに温度3系統の変換待ちが重ならないようにしています。
 通信失敗・温度異常時は温度バッファを200℃で初期化し、復帰時は最初の正常値から平均化を再開します。通信失敗時の油圧バッファは0へ初期化します。油圧は通信失敗・信号異常から復帰した最初の正常値で5点を埋め、次の取得から移動平均を再開します。正常な0barも平均に含めます。通信異常を検出した時点で全有効チャンネルを無効化し、表示は`ERR`に切り替えます。異常値を表示用平滑化へ混ぜず、正常取得後に再開します。
 
-LCDは上段・油圧・水温・履歴表示を個別に部分転送し、同じ数値文字列や油温の固定目盛りは再描画を省きます。油圧領域だけの更新は160×180画素（RGB565で57,600バイト）で、全面320×240画素の153,600バイトから62.5%削減します。これは転送量の比較で、実機FPSの計測値ではありません。
+通常画面では、油圧の弧の変化部分、数字、警告、各温度の行を個別に転送します。温度は表示する整数値、バーの画素数、色、状態、最高値に変化がある箇所だけを更新します。
+各バーは108×10画素です。バーだけが変化したときのLCD転送量はRGB565で2,160バイトです。画面復帰時は静止画と数値を同じスプライトに描いてから1回転送します。
 
-低油圧警告・バーの赤色しきい値は[src/modules/low_warning.cpp](src/modules/low_warning.cpp)と[src/modules/display.cpp](src/modules/display.cpp)、
+低油圧警告は[src/modules/low_warning.cpp](src/modules/low_warning.cpp)、温度の赤表示は[include/config.h](include/config.h)、
 温度の取得間隔・換算係数は[src/modules/sensor.cpp](src/modules/sensor.cpp)で定義しています。
 
 ## 危険場面の記録とグラフ
@@ -308,7 +303,6 @@ ADC入力0V、4.9V以上の過電圧、換算油圧11bar以上、ADC通信異常
 Markdownだけの変更は、現在のワークフローでは実行対象外です。
 
 mainのCIではADC通信異常・再接続の本番C++テスト11件も実行します。ローカルでの手順は[test/adc_reader/README.md](test/adc_reader/README.md)を参照してください。
-現在レビュー中なのは低油圧警告の改善です。内容と動画は冒頭のPR一覧から確認できます。
 
 | PR | 検証する内容 |
 | --- | --- |
@@ -323,14 +317,14 @@ mainのCIではADC通信異常・再接続の本番C++テスト11件も実行し
 ### SDLシミュレーターとCI録画
 
 実機なしで本番の描画を動かし、温度・油圧の変化と警告表示を確認できます。
-CIではMP4・PNG・HTMLのレポートを保存します。確認ページの公開成功ごとに新しいPRコメントを追加します。
+CIの録画・GIF・確認ページはGitHub Actionsのアーティファクトに保存します。
 シミュレーターの24FPSは設定値であり、実機FPSの計測結果ではありません。実機FPSの推定・比較機能は含みません。
 動画の製品画面外に生ADC・電圧・IMU・G・照度・期待値を表示し、HTMLの確認時刻ボタンから各場面へ移動できます。
 セットアップと録画の見方は[シミュレーターのガイド](simulator/README.md)を参照してください。
 
 ## English quick start
 
-This project displays oil pressure, water temperature, and oil temperature on an M5Stack CoreS3 using an external ADS1015.
+This project displays oil pressure, coolant temperature, engine oil temperature and transmission oil temperature on an M5Stack CoreS3 using an external ADS1015.
 Tap the screen to view recorded peaks and the latest low-pressure event. Records are held in RAM and reset on reboot.
 
 ### Build and upload
@@ -356,7 +350,7 @@ Library versions in [platformio.ini](platformio.ini) use compatible ranges rathe
 
 ### Hardware and operation
 
-- **ADC inputs:** A0/CH0 oil temperature, A1/CH1 water temperature, A2/CH2 oil pressure; default address `0x48`.
+- **ADC inputs:** A0/CH0 oil temperature, A1/CH1 water temperature, A2/CH2 oil pressure and A3/CH3 transmission oil temperature. Set `SENSOR_TRANSMISSION_TEMP_PRESENT` to 0 when A3 is unused. The default address is `0x48`.
 - **I²C pins:** GPIO9 SDA and GPIO8 SCL. Match the 3.3V GPIO and 5V ADC logic levels; see the [wiring section](#ハードウェアと配線) and the linked device datasheets.
 - **Temperature inputs:** NTC dividers with a 10kΩ resistor on the supply side and the NTC on the GND side. They are not 0.5–4.5V voltage-output sensors.
 - **Power:** The intended setup uses the DinBase DC input at 12V and its built-in buck converter. Current main enables external 5V output with `M5.Power.setExtOutput(true)` and has no `EXTERNAL_5V_OUTPUT_ENABLED` switch. Align initialization and output settings with the power direction; see the [power section](#電源設定). The former #382 was closed without merging. Do not feed the 5V pin from another source while its output is enabled.
@@ -365,7 +359,7 @@ Library versions in [platformio.ini](platformio.ini) use compatible ranges rathe
 - **Calibration:** Keep the device still during startup IMU calibration. Match the NTC model and voltage-drop correction to your sensor and wiring. Sensor faults display `ERR`; unmeasured readings and maxima display `---`.
 
 The sensor table above describes the firmware's conversion model, not manufacturer calibration data.
-The preview samples at 60 Hz and renders at 24 FPS. The 27 standard cases and two Tsukuba cases have independent CI jobs and pages. With no risk event, review the highest-G band and then its lowest-pressure point.
+The preview samples at 60 Hz and renders at 24 FPS. The 27 standard cases and two Tsukuba cases have independent CI jobs. Download the GIF and MP4/HTML artifacts from the workflow run within 14 days. With no risk event, review the highest-G band and then its lowest-pressure point.
 ADC waits are bounded to 5ms and reconnection is attempted at one-second intervals; temperature recovery starts from the first valid sample.
 Main includes a latched W cleared when leaving the detail screen. Maxima start from the first valid sample, including negative temperatures; unmeasured maxima display `---`. Successful preview publication creates a new PR comment. Simulation FPS is a setting, not a measurement of the device.
 Tap the gauge to review the worst LOW/precursor event, centered in a ±60-second pressure/G/oil-temperature chart with elapsed time. DETAIL opens the previous statistics screen. The fixed RAM log is cleared on reboot; precursor rules are heuristic and do not change LOW alerts.

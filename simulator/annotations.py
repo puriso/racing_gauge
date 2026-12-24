@@ -76,7 +76,7 @@ def annotated_frame(source, sample, scenario, sensor_settings):
         modes = ('OK', 'NO DEVICE', 'BUSY', 'CONFIG WRITE FAIL', 'STATUS READ FAIL', 'RESULT READ FAIL', 'SECOND RESULT FAIL')
         state = sample['sensor']
         label(16, 297, f"I2C {modes[sample['raw']['adc_fault']]} | begin attempts {state['adc_begin_calls']} | virtual poll wait {state['adc_wait_ms']}ms", font=small)
-        label(16, 309, f"LAST ADC {state['adc_last'][:3]} | successful conversion reads {state['adc_reads'][:3]}", font=small)
+        label(16, 309, f"LAST ADC {state['adc_last']} | successful conversion reads {state['adc_reads']}", font=small)
     elif 'input_temperature_c' in sample:
         oil, water = sample['input_temperature_c']
         label(16, 297, f'INPUT C (pre-avg): {oil:.2f} / {water:.2f}', font=small)
@@ -87,9 +87,12 @@ def annotated_frame(source, sample, scenario, sensor_settings):
     label(188, 329, 'RAW SENSOR / VOLTAGE', '#8fc5ff')
     label(386, 329, 'EXPECTED AVG / FILTER', '#a7dfb4')
     signals = []
-    for name, key, channel_key, unit in [('Oil temp', 'oil_c', 'oil_channel', 'C'),
-                                         ('Water temp', 'water_c', 'water_channel', 'C'),
-                                         ('Oil pressure', 'pressure_bar', 'pressure_channel', 'bar')]:
+    channels = [('Oil temp', 'oil_c', 'oil_channel', 'C'),
+                ('Water temp', 'water_c', 'water_channel', 'C'),
+                ('Oil pressure', 'pressure_bar', 'pressure_channel', 'bar')]
+    if 'transmission_channel' in sensor_settings:
+        channels.append(('T/M oil temp', 'transmission_c', 'transmission_channel', 'C'))
+    for name, key, channel_key, unit in channels:
         channel = sensor_settings[channel_key]
         raw = f'CH{channel} {sample["raw"]["adc"][channel]} / {expected["voltage"][channel]:.3f}V'
         filtered = 'not drawn' if expected[key] is None else f'{expected[key]:.2f} {unit}'
@@ -101,16 +104,18 @@ def annotated_frame(source, sample, scenario, sensor_settings):
         ('Ambient light', f'{sample["lux"]} lux', f'{MODES[expected["brightness_mode"]]} / PWM {expected["brightness_pwm"]}'),
     ])
     for index, (name, raw, target) in enumerate(signals):
-        y = 354 + index * 24
+        y = 352 + index * 21
         label(16, y, name)
         label(188, y, raw, '#8fc5ff')
         label(386, y, target, '#a7dfb4')
     names = ('WAIT', 'OK', 'COMM ERR', 'INVALID', 'OFF')
     statuses = '/'.join(names[value] for value in sample['sensor']['status'])
-    label(16, 482, f'Sensor O/W/P: {statuses}', font=small)
+    channel_names = 'O/W/P/TM' if len(sample['sensor']['status']) == 4 else 'O/W/P'
+    label(16, 482, f'Sensor {channel_names}: {statuses}', font=small)
     observed, wanted = actual['maxima'], expected['maxima']
     def peak(value, digits):
         return '---' if value is None else f'{value:.{digits}f}'
-    label(16, 506, f'MAX act/exp: oil {peak(observed[0], 0)}/{peak(wanted[0], 0)}C | water {peak(observed[1], 1)}/{peak(wanted[1], 1)}C | P {peak(observed[2], 2)}/{peak(wanted[2], 2)}bar', font=small)
+    tm = f' | TM {peak(observed[3], 0)}/{peak(wanted[3], 0)}C' if len(observed) == 4 else ''
+    label(16, 506, f'MAX act/exp: oil {peak(observed[0], 0)}/{peak(wanted[0], 0)}C | water {peak(observed[1], 1)}/{peak(wanted[1], 1)}C | P {peak(observed[2], 2)}/{peak(wanted[2], 2)}bar{tm}', font=small)
     # 最下部は動画の操作バー用。R表示や比較値に重ならないよう余白を残す。
     return frame

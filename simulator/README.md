@@ -1,11 +1,11 @@
 # SDLシミュレーターと等速での動作確認
 
-[確認ページをブラウザーで開く](https://puriso.github.io/racing_gauge/)
+[SDL Visual Recording の実行一覧](https://github.com/puriso/racing_gauge/actions/workflows/visual-simulator.yml)
 
 通常27ケースと筑波専用2ケースを、独立したジョブ・ページで確認します。
 本番の取得・変換・平均化・監視・R/LOWを**60Hz**で実行し、描画とMP4は**24FPS・等速**です。
-通常ページは`index.html`、筑波専用は`tsukuba.html`です。各PRの公開コメントに両方のリンクを載せます。
-PRのコメントから、ZIPを展開せずGitHub Pages上の確認ページを直接開けます。
+対象コミットの **Artifacts** で `visual-report-standard` または `visual-report-tsukuba` をダウンロードしてください。
+ZIPを展開し、通常は `index.html`、筑波は `tsukuba.html` をブラウザーで開きます。
 1枚の描画までに2〜3回の取得を行い、描画の間だけのピークも履歴・警告判定へ反映します。すべて1.0倍速で、Rモードの3分保持も実時間どおりです。
 
 動画・GIFには、320×240の製品画面の**外側**に入力と期待値を表示します。MP4を直接開いても数値を追えます。
@@ -34,7 +34,7 @@ flowchart LR
 ```
 
 - ADCは外部I²C装置のレジスター応答を置き換え、本番`adc_reader.cpp`の初期化・ダミー変換・本取得・5ms期限・1秒再接続を実行します。12bitカウント→電圧→電圧降下補正→温度・油圧の変換を省略しません。
-- 配線はCH0=油温、CH1=水温、CH2=油圧。油圧は5点移動平均、温度は500msごとに取得して2点平均します。
+- 配線はCH0=油温、CH1=水温、CH2=油圧、CH3=ミッション油温。油圧は5点移動平均、温度は500msごとに取得して2点平均します。A3の取得は水温・油温より250ms後です。
 - IMUは`getAccelData()`が返すX/Y/Z（g）を置き換えます。200msの安定待ち・20サンプルのオフセット補正・水平G・方向判定・縦軸除外を本番処理で行います。
 - ALSは`getAlsValue()`の戻り値を置き換え、8秒周期の測定・6点中央値・輝度判定を本番処理で行います。
 
@@ -90,11 +90,11 @@ ADC入力を各カウント500ms保持する専用試験は追加していませ
 | `sensor-disconnect` | 40秒 | 油温・水温の断線相当（5V入力）、油圧信号0V、同時発生と復帰 |
 | `temperature-high` | 40秒 | 200℃直前→200℃以上、油温・水温それぞれと両方約583℃、復帰 |
 | `temperature-low` | 40秒 | PDF00903Sの動作下限-20℃の前後、油温・水温それぞれと両方が下限未満、復帰 |
-| `adc-steps` | 173秒 | CH0・CH1・CH2を直接0→2047→0へ毎フレーム1カウントずつ増減。専用の保持処理は設けず、本番の取得周期で変換・表示を確認 |
+| `adc-steps` | 173秒 | CH0〜CH3を直接0→2047→0へ毎フレーム1カウントずつ増減。専用の保持処理は設けず、本番の取得周期で変換・表示を確認 |
 | `circuit` | 36秒 | 最大2.0Gの瞬間入力と油圧0.8barへの急落。短時間の非点灯、継続時のR・LOW、回復・保持・消灯 |
 | `racing` | 196秒 | 50msの2.0GではRに入らず、1.0G継続で進入。G解除後も3分保持し、時限解除・再進入・詳細画面での解除を確認 |
 | `ambient` | 136秒 | 100→12→2→100lux、昼→夕方→夜→昼。8秒ごとの測定・6点の上側中央値・夜間の詳細画面での最大輝度と復帰 |
-| `raw-faults` | 24秒 | 油温ADC=0、水温ADC=2047、油圧ADC=1633（過電圧）、全ADC=0、復帰。温度異常・平均化・油圧の異常判定を確認 |
+| `raw-faults` | 24秒 | 油温ADC=0、水温ADC=2047、油圧ADC=1633（過電圧）、全ADC=0、CH3の断線相当（20〜22秒）と復帰。ミッション油温だけの異常と最高値保持を確認 |
 | `ramp` | 200秒 | 油温-10→170→-10℃、水温-10→130→-10℃。上昇後、同じ動画内で保持から下降へ進む |
 | `cooldown` | 100秒 | 高温から低温へ下降。バーの消去、赤表示の解除、低温端を確認 |
 | `pressure-sweep` | 20秒 | 油圧0→10→0barの専用全レンジ試験。上昇・下降、8bar以上の赤表示を確認 |
@@ -103,6 +103,7 @@ ADC入力を各カウント500ms保持する専用試験は追加していませ
 | `warm-start` | 30秒 | 70℃から暖機。始動後は油圧3〜6barで連続変動 |
 | `menu` | 20秒 | 8〜13秒は詳細画面。油圧の変動、通常表示への復帰や残像を確認 |
 
+ミッション油温は通常エンジン油温より8℃低い合成入力で、`circuit` では独立に84→134℃まで上げます。
 断線・異常温度の3シナリオは、正常入力から各異常へ切り替え、その後の復帰まで確認します。
 製品画面の外側とHTMLに、ケース名、入力電圧の温度換算値（取得・平均前）、入力の異常域、描画に使った温度を表示します。
 期待する取得・平均化・平滑化は、引き続き生ADCから独立計算して本番の描画値と照合します。
@@ -122,9 +123,9 @@ ADC入力を各カウント500ms保持する専用試験は追加していませ
   **現在のmainは199℃以上を表示側で除外しますが、センサーの動作下限による除外処理はありません。**
   低温シナリオでは、負値を表示する現在の挙動を確認できます。シミュレーター側で値を補正したり、0表示へ置き換えたりしません。
 
-`adc-steps`は最初の2秒でIMU補正を待ち、以後はCH0・CH1・CH2を毎フレーム1カウントずつ
+`adc-steps`は最初の2秒でIMU補正を待ち、以後はCH0〜CH3を毎フレーム1カウントずつ
 `0→2047→0` と連続的に往復させます。折り返し後も同じ順序で動き続け、各値を保持する専用処理はありません。
-CH3は未使用の0です。刺激は24Hzで1カウントずつ変え、取得は60Hz、描画は24FPSです。描画に出ない中間の取得値も`raw_samples`とCSVで全件確認します。
+刺激は24Hzで1カウントずつ変え、取得は60Hz、描画は24FPSです。描画に出ない中間の取得値も`raw_samples`とCSVで全件確認します。
 温度からの逆変換を使わず、℃・barの変換・平均化・平滑化は生ADCから本番処理で計算します。
 温度の取得は本番どおり500ms周期のため、全カウントが温度サンプルとして取得されるわけではありません。
 動画の一時停止・確認時刻ボタンと入力JSONで、上昇・下降の中間カウントを確認できます。
@@ -202,18 +203,17 @@ python simulator/record.py --output simulator/out/my-review
 - `<scenario>/frame-*.png`: 24FPSの全転送先フレーム。圧縮にじみのない画素確認用
 - `<scenario>/contact-sheet.png`: 代表フレームの一覧
 - `<scenario>/inputs.json`: schema_version=3。`fps=24`、`sample_hz=60`。`frames`は描画時点の最新取得値・独立期待値・描画値で、`sample_index/sample_time_ms`が使用した取得を示します。`raw_samples/sample_columns`に60Hzの全入力も収録します。
-- `<scenario>/trace.csv`: ADC・IMU・照度・目標波形を記録した60Hzの全入力。CSV自体はActions成果物、同じ入力列は公開JSONにも保存
-- `public/`: 公開用のindex.html・MP4・代表画像・JSON。全PNGは含めず、公開データ量を抑える
+- `<scenario>/trace.csv`: ADC・IMU・照度・目標波形を記録した60Hzの全入力。CSV自体はActions成果物、同じ入力列はJSONにも保存
 
 入力範囲、連続した油圧変動、温度の上昇・下降、Rの非進入・進入・保持・解除を自動検証します。
-さらに実際の転送先PNGでR表示との一致、LOWの点灯・保持・消灯、油温バーの枠内描画と赤色の解除を確認します。
+さらに実際の転送先PNGでR表示との一致、LOWの点灯・保持・消灯、油圧計の終点と温度3段のバーの長さ・色・解除を確認します。
 取得60Hzの全入力と描画24FPSの全フレームで、生ADCからの変換・ダミー読み取りを含む取得回数・最終取得値・取得周期・平均化・IMU補正と方向・R/LOW・調光を独立モデルと照合します。
 さらに、平滑化と描画値の差が部分描画の更新幅以内か確認します。
 MP4も再デコードして破損を検出します。それ以外の外観は確認ページで目視してください。
 
 ## GIFが必要な場合
 
-CIはGIFを自動生成せず、等速動画の確認ページを公開します。
+CIは各グループの代表ケースを等速GIFに変換します。ローカルでの既定の出力先は `simulator/out/gauge-demo.gif` です。
 個別にGIFを作る場合も、全区間を平均24FPS・1.0倍速で保存します。倍速化や途中区間の省略はしません。
 GIFは10ms単位の形式なので、40ms/50msを配分して24フレームの合計を1秒にします。累積誤差は10ms未満です。
 動画と同じ比較欄を付けます。GIFを作る前に、新しい録画処理で`inputs.json`と原画像を生成してください。
@@ -222,23 +222,16 @@ GIFは10ms単位の形式なので、40ms/50msを配分して24フレームの�
 python simulator/make_demo.py --recordings simulator/out/my-review --scenario circuit --output simulator/out/circuit.gif
 ```
 
-## GitHub PagesとCI
+## CIのアーティファクト
 
-[SDL Visual Recording](../.github/workflows/visual-simulator.yml)は、描画・設定・シミュレーターに関係するPRとmainへのpushで実行します。
-手動実行ではシナリオを選べます。
+[SDL Visual Recording](../.github/workflows/visual-simulator.yml) はPR、mainへのpush、手動実行で動きます。保存期間は14日です。
+各ジョブのサマリーには次の3種類のダウンロードリンクがあります。末尾は `standard` または `tsukuba` です。
 
-同じリポジトリ内のPRでは、録画・検証が成功するとGitHub Pagesへ公開し、既存のPRコメントを更新します。
-確認URLは`previews/pr-<番号>/<コミットSHA>/`です。コミットごとの録画を保持し、PRごとの入口からは最新の成功した録画を開けます。
-公開用ファイルは`visual-previews`ブランチの`docs/`へ保存し、GitHub Pages用の成果物として明示的にデプロイします。
-main・PRのコードは公開処理で変更しません。
+- `visual-gif-*` は通常の `circuit` または筑波の `tsukuba-lap` の等速GIFです。手動で1ケースを指定すると、そのケースのGIFになります。
+- `visual-report-*` はMP4・HTML・代表画像・入力JSON・数値テスト結果です。
+- `visual-simulator-*` は全PNGとCSVも含む録画一式です。録画が途中で失敗した場合も出力済みのファイルを保存します。
 
-PagesはGitHub Actions方式で設定し、`github-pages`環境から信頼する同一リポジトリ内PRの公開を許可します。
-fork・Dependabotでは公開とコメントを省略します。録画ジョブは読み取り専用です。
-公開ジョブは検証済みの成果物だけを使い、許可したパス・通常ファイル・サイズ上限を確認します。
-公開ブランチのコードや成果物内のスクリプトは実行しません。公開を直列化し、別PRの録画も保持します。
-
-全PNGを含む`visual-simulator-standard` / `visual-simulator-tsukuba`成果物はActionsに14日間保存します。
-公開用の動画とHTMLはGit履歴として残ります。mainへのpushと手動実行では成果物の保存までを行います。
+録画ジョブのリポジトリ権限は読み取り専用です。動画のGitコミットやPagesへのデプロイは行いません。
 
 ## 実装範囲
 
@@ -258,7 +251,7 @@ heating/cooling, startup, menus, lighting and raw ADC faults. Production calibra
 sample buffers and IMU offset/direction calculations are executed rather than injecting derived values.
 Videos and optional GIFs carry raw readings and independently calculated average/filter expectations outside the original 320×240 screen.
 The HTML review page offers normal-speed video, timestamp links and input/state readouts.
-Trusted same-repository PRs publish a commit-specific GitHub Pages URL; full PNG artifacts remain in Actions for 14 days.
+Download the GIF, HTML/MP4 report and full frame archive from Actions within 14 days.
 Optional GIF generation is also real-time. Electrical behavior, bus timing and hardware performance are outside this simulator's scope.
 Sensor acquisition and monitoring run at 60 Hz; display and MP4 run at 24 FPS and normal speed. The standard and Tsukuba suites have separate pages and CI jobs.
 FPS benchmarking, comparison CLI options and performance reports are removed.
@@ -300,7 +293,7 @@ python simulator/record.py --scenario adc-startup
 
 ## 部分転送と監視の回帰確認
 
-LCD転送は上段・左ゲージ・右ゲージ・左下の表示を別々にクリップし、離れた更新を全面へ結合しません。
+LCD転送は油圧の弧・数値・警告・左下の表示・各温度行を別々にクリップし、離れた更新を全面へ結合しません。
 各録画フレームで転送先と元キャンバスの全画素を照合し、転送漏れを検出します（setupから直接描く初回エラー画面は専用検証）。
 数値文字列が変わらない場合は再描画を省き、固定目盛りを保持します。DMA完了を転送先で待ってから次の描画へ進みます。
 実機FPSの推定・計測シミュレーションは追加せず、録画は24FPS・等速です。
@@ -312,7 +305,7 @@ ADC通信異常は温度の次回500ms取得を待たず全チャンネルへ反
 ## 負温度の最高値
 
 最高値は初回正常値から記録し、0を初期値として負温度を切り捨てません。
-未取得・起動時異常の間は上段MAXと詳細画面を`---`で表示し、JSONでは最高値をnullにします。
+未取得・起動時異常の間は各行のMAXと詳細画面を`---`で表示し、JSONでは最高値をnullにします。
 正常値を取得した後は、再冷却・信号異常・通信異常・詳細画面の開閉で最高値を失いません。
 
 `negative-maxima`は24秒の等速動画です。最初の2秒は温度異常、その後は油温-15℃／水温-18℃相当のADC、

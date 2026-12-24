@@ -35,7 +35,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--recordings", type=Path, required=True)
     parser.add_argument("--scenario", default="circuit", help="全区間を等速でGIFにするシナリオ")
-    parser.add_argument("--output", type=Path, default=ROOT / "docs/images/gauge-demo.gif")
+    parser.add_argument("--output", type=Path, default=ROOT / "simulator/out/gauge-demo.gif")
     args = parser.parse_args()
     metadata = json.loads((args.recordings / args.scenario / 'inputs.json').read_text())
     count = len(metadata['frames'])

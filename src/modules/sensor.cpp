@@ -13,23 +13,28 @@
 float oilPressureSamples[PRESSURE_SAMPLE_SIZE] = {};
 float waterTemperatureSamples[WATER_TEMP_SAMPLE_SIZE] = {};
 float oilTemperatureSamples[OIL_TEMP_SAMPLE_SIZE] = {};
+float transmissionTemperatureSamples[OIL_TEMP_SAMPLE_SIZE] = {};
 bool oilPressureOverVoltage = false;
 SensorStatus oilPressureStatus = SENSOR_OIL_PRESSURE_PRESENT ? SensorStatus::Pending : SensorStatus::Disabled;
 SensorStatus waterTemperatureStatus = SENSOR_WATER_TEMP_PRESENT ? SensorStatus::Pending : SensorStatus::Disabled;
 SensorStatus oilTemperatureStatus = SENSOR_OIL_TEMP_PRESENT ? SensorStatus::Pending : SensorStatus::Disabled;
+SensorStatus transmissionTemperatureStatus =
+    SENSOR_TRANSMISSION_TEMP_PRESENT ? SensorStatus::Pending : SensorStatus::Disabled;
 float currentGForce = 0.0F;
 const char* currentGDirection = "Right";
 GDirection currentGCardinalDirection = GDirection::None;
 static int oilPressureIndex = 0;
 static int waterTempIndex = 0;
 static int oilTempIndex = 0;
+static int transmissionTempIndex = 0;
 
-// 最初の水温・油温取得かどうかのフラグ
+// 最初の温度取得かどうかのフラグ
 static bool isFirstWaterTempSample = true;
 static bool isFirstOilTempSample = true;
+static bool isFirstTransmissionTempSample = true;
 
 // 温度サンプリング間隔 [ms]
-// 500msごとに取得し、10サンプルで約5秒平均となる
+// 500msごとに取得し、2サンプルで約1秒平均となる
 constexpr int TEMP_SAMPLE_INTERVAL_MS = 500;
 constexpr float SUPPLY_VOLTAGE = 5.0f;
 // 電圧降下は config で設定
@@ -44,6 +49,7 @@ void markAdcInitializationFailure()
   if (SENSOR_OIL_PRESSURE_PRESENT) oilPressureStatus = SensorStatus::CommunicationError;
   if (SENSOR_WATER_TEMP_PRESENT) waterTemperatureStatus = SensorStatus::CommunicationError;
   if (SENSOR_OIL_TEMP_PRESENT) oilTemperatureStatus = SensorStatus::CommunicationError;
+  if (SENSOR_TRANSMISSION_TEMP_PRESENT) transmissionTemperatureStatus = SensorStatus::CommunicationError;
 }
 
 static void markAdcCommunicationFailure()
@@ -53,8 +59,9 @@ static void markAdcCommunicationFailure()
   if (SENSOR_OIL_PRESSURE_PRESENT) std::fill_n(oilPressureSamples, PRESSURE_SAMPLE_SIZE, 0.0F);
   if (SENSOR_WATER_TEMP_PRESENT) std::fill_n(waterTemperatureSamples, WATER_TEMP_SAMPLE_SIZE, 200.0F);
   if (SENSOR_OIL_TEMP_PRESENT) std::fill_n(oilTemperatureSamples, OIL_TEMP_SAMPLE_SIZE, 200.0F);
-  waterTempIndex = oilTempIndex = 0;
-  isFirstWaterTempSample = isFirstOilTempSample = true;
+  if (SENSOR_TRANSMISSION_TEMP_PRESENT) std::fill_n(transmissionTemperatureSamples, OIL_TEMP_SAMPLE_SIZE, 200.0F);
+  waterTempIndex = oilTempIndex = transmissionTempIndex = 0;
+  isFirstWaterTempSample = isFirstOilTempSample = isFirstTransmissionTempSample = true;
 }
 
 // ────────────────────── ユーティリティ ──────────────────────
@@ -183,8 +190,8 @@ static void acquireOilPressure()
 // ────────────────────── センサ取得 ──────────────────────
 void acquireSensorData()
 {
-  static unsigned long lastWaterTempSampleTime = 0;
-  static unsigned long lastOilTempSampleTime = 0;
+  static unsigned long lastTempSampleTime = 0;
+  static bool transmissionPending = false;
 
   // デモモード用の変数
   // デモ用電圧とシーケンス管理変数
@@ -349,6 +356,10 @@ void acquireSensorData()
   oilPressureSamples[oilPressureIndex] = demoPressure;
   updateSampleBuffer(demoTemp, waterTemperatureSamples, waterTempIndex, isFirstWaterTempSample);
   updateSampleBuffer(demoTemp, oilTemperatureSamples, oilTempIndex, isFirstOilTempSample);
+#if SENSOR_TRANSMISSION_TEMP_PRESENT
+  transmissionTemperatureStatus = oilTemperatureStatus;
+  updateSampleBuffer(demoTemp, transmissionTemperatureSamples, transmissionTempIndex, isFirstTransmissionTempSample);
+#endif
 
   Serial.printf("[DEMO] V:%.2f P:%.2f T:%.1f\n", demoVoltage, demoPressure, demoTemp);
 
@@ -359,29 +370,24 @@ void acquireSensorData()
   // ── 通常センサ読み取り ──
   acquireOilPressure();
 
-  // 水温
-  if (now - lastWaterTempSampleTime >= TEMP_SAMPLE_INTERVAL_MS)
+  if (now - lastTempSampleTime >= TEMP_SAMPLE_INTERVAL_MS)
   {
-    float value;
+    lastTempSampleTime = now;
 #if SENSOR_WATER_TEMP_PRESENT
-    value = readTemperatureChannel(ADC_CH_WATER_TEMP, waterTemperatureStatus);
-#else
-    value = 0.0f;
+    updateSampleBuffer(readTemperatureChannel(ADC_CH_WATER_TEMP, waterTemperatureStatus), waterTemperatureSamples,
+                       waterTempIndex, isFirstWaterTempSample);
 #endif
-    updateSampleBuffer(value, waterTemperatureSamples, waterTempIndex, isFirstWaterTempSample);
-    lastWaterTempSampleTime = now;
-  }
-
-  // 油温
-  if (now - lastOilTempSampleTime >= TEMP_SAMPLE_INTERVAL_MS)
-  {
-    float value;
 #if SENSOR_OIL_TEMP_PRESENT
-    value = readTemperatureChannel(ADC_CH_OIL_TEMP, oilTemperatureStatus);
-#else
-    value = 0.0f;
+    updateSampleBuffer(readTemperatureChannel(ADC_CH_OIL_TEMP, oilTemperatureStatus), oilTemperatureSamples, oilTempIndex,
+                       isFirstOilTempSample);
 #endif
-    updateSampleBuffer(value, oilTemperatureSamples, oilTempIndex, isFirstOilTempSample);
-    lastOilTempSampleTime = now;
+    transmissionPending = SENSOR_TRANSMISSION_TEMP_PRESENT;
+  }
+  else if (transmissionPending && now - lastTempSampleTime >= TEMP_SAMPLE_INTERVAL_MS / 2)
+  {
+    // A3の捨て読み・本読みを水温と油温の中間に置き、1フレームの変換回数を増やさない。
+    transmissionPending = false;
+    updateSampleBuffer(readTemperatureChannel(ADC_CH_TRANSMISSION_TEMP, transmissionTemperatureStatus),
+                       transmissionTemperatureSamples, transmissionTempIndex, isFirstTransmissionTempSample);
   }
 }
